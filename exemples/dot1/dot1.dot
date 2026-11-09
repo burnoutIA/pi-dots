@@ -17,7 +17,7 @@ env:
 model:
   providers:
     local:
-      baseUrl: http://dot-vault:8080/http/host.docker.internal:4748/v1
+      baseUrl: http://host.docker.internal:4748/v1
       api: openai-completions
       apiKey: "{{MODEL_KEY}}"
       models:

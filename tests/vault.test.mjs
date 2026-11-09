@@ -88,7 +88,9 @@ before(async () => {
   vaultPort = 20000 + Math.floor(Math.random() * 20000);
   writeFileSync(
     CONFIG,
-    "---\nname: test\ndescription: dot de test\n---\n# un commentaire qui doit survivre\nenv:\n  TZ: Europe/Paris\nvault: " + JSON.stringify({
+    "---\nname: test\ndescription: dot de test\n---\n# un commentaire qui doit survivre\nenv:\n  TZ: Europe/Paris\n" +
+    "model: " + JSON.stringify({ providers: { local: { baseUrl: `http://127.0.0.1:${servicePort}/v1`, apiKey: "{{MODEL_KEY}}" }, ancien: { baseUrl: `http://dot-vault:8080/http/127.0.0.1:${servicePort}/v2` } } }) +
+    "\nvault: " + JSON.stringify({
       secrets: {
         KEY: { value: "s3cret-key", hosts: [`127.0.0.1:${servicePort}`] },
         USER: { value: "moi", hosts: [`127.0.0.1:${servicePort}`], readOnly: true },
@@ -96,6 +98,7 @@ before(async () => {
         ELSEWHERE: { value: "x", hosts: ["*.example.com"] },
         LOGIN_PASS: { value: 'a"b\\c&d=e', hosts: [`127.0.0.1:${servicePort}`] },
         TELEGRAM_TOKEN: { value: "tg-token", hosts: [`127.0.0.1:${telegramPort}`] },
+        MODEL_KEY: { value: "model-s3cret", hosts: [`127.0.0.1:${servicePort}`] },
       },
       allow: [],
     }),
@@ -210,8 +213,28 @@ test("une demande mal formée est refusée", async () => {
   assert.equal((await ask({ secrets: [{ name: "TELEGRAM_TOKEN" }], hosts: ["a.example.com"], purpose: "x" })).status, 400);
 });
 
-// La lecture des messages par le dot, à travers le coffre.
-const poll = async () => (await call(`/http/127.0.0.1:${telegramPort}/bot{{TELEGRAM_TOKEN}}/getUpdates`, { method: "POST", body: "{}" })).json();
+test("passerelle du modèle : le coffre envoie au serveur du .dot, avec la clé à la place du leurre", async () => {
+  const r = await call("/model/local/chat/completions", { method: "POST", headers: { authorization: "Bearer dot-vault", "content-type": "application/json" }, body: '{"messages":[{"content":"{{MODEL_KEY}}"}]}' });
+  assert.equal(r.status, 200);
+  assert.equal(seen.url, "/v1/chat/completions");
+  assert.equal(seen.auth, "Bearer model-s3cret");
+  assert.match(seen.body, /\{\{MODEL_KEY\}\}/, "le corps (la conversation) n'est jamais rempli");
+  assert.doesNotMatch(await r.text(), /model-s3cret/, "la réponse est masquée");
+  await call("/model/ancien/models").then((x) => x.text());
+  assert.equal(seen.url, "/v2/models", "l'ancienne forme (par le relais) mène au même serveur");
+  assert.equal(seen.auth, null, "sans clé configurée, aucune n'est envoyée");
+  assert.equal((await call("/model/inconnu/models")).status, 404);
+});
+
+test("les clés des passerelles ne se placent pas dans le relais", async () => {
+  const r = await call(svc("/v1"), { headers: { authorization: "Bearer {{MODEL_KEY}}" } });
+  assert.equal(r.status, 403);
+  assert.match(await r.text(), /ne sert qu'au coffre/);
+  assert.equal((await call(`/http/127.0.0.1:${telegramPort}/bot{{TELEGRAM_TOKEN}}/getMe`)).status, 403);
+});
+
+// La lecture des messages par le dot, à travers la passerelle Telegram du coffre.
+const poll = async () => (await call(`/telegram/getUpdates`, { method: "POST", body: "{}" })).json();
 const fromOwner = (id, text) => ({ update_id: id, message: { message_id: 100 + id, chat: { id: OWNER, type: "private" }, from: { id: OWNER }, text } });
 // La porte d'administration : celle de ./dot secret, sur la machine.
 const admin = (path, init) => fetch(`http://127.0.0.1:${adminPort}${path}`, init).then((r) => r.json());
@@ -367,7 +390,7 @@ test("un secret ajouté à la main n'est jamais retiré par le coffre", async ()
 
 test("un fichier mal formé : le coffre garde la version précédente et prévient", async () => {
   const good = readFileSync(CONFIG, "utf8");
-  writeFileSync(CONFIG, good.replace("vault:", "vault: [cassé"));
+  writeFileSync(CONFIG, good.replace("\nvault:", "\nvault: [cassé"));
   await settle();
   assert.match(sent.at(-1), /ne peut pas relire \/home\/moi\/dots\/test\/test\.dot/);
   await call(svc("/v1"), { headers: { authorization: "Bearer {{KEY}}" } }).then((r) => r.text());

@@ -351,7 +351,9 @@ function lock(path) {
     try {
       mkdirSync(path);
       return () => rmSync(path, { recursive: true, force: true });
-    } catch {
+    } catch (error) {
+      // Pas de dossier (un dot sans mémoire encore) : rien à verrouiller, et surtout pas d'attente.
+      if (error?.code === "ENOENT") return () => {};
       try {
         if (Date.now() - statSync(path).mtimeMs > 10_000) rmSync(path, { recursive: true, force: true });
       } catch {}

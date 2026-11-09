@@ -72,6 +72,46 @@ export function patchVault(file, { secrets = {}, pending } = {}) {
   writeFileSync(file, out);
 }
 
+// --- Les fournisseurs du modèle, vus du coffre et vus du dot ---------------------------------------
+//
+// Le .dot dit où est le modèle (baseUrl) et quelle clé lui donner (apiKey : "{{NOM}}" d'un secret du
+// vault, ou rien). Le dot ne reçoit ni l'un ni l'autre : il appelle la passerelle du coffre,
+// http://dot-vault:8080/model/<fournisseur>/…, qui envoie l'appel au bon serveur avec la clé.
+
+const OLD_RELAY = /^https?:\/\/dot-vault(?::\d+)?\/(https?)\/(.+)$/i;
+const KEY_NAME = /^\{\{\s*([A-Z][A-Z0-9_]*)\s*\}\}$/;
+
+export function readModel(file) {
+  return read(file).body.toJS()?.model ?? {};
+}
+
+// Pour le coffre : fournisseur → { upstream, secret (nom), key (valeur littérale, sans secret) }.
+export function modelProviders(model) {
+  const out = {};
+  for (const [name, p] of Object.entries(model?.providers ?? {})) {
+    if (!p?.baseUrl) continue;
+    const base = String(p.baseUrl);
+    const old = OLD_RELAY.exec(base); // l'ancienne forme, par le relais : le serveur est derrière
+    const upstream = (old ? `${old[1].toLowerCase()}://${old[2]}` : base).replace(/\/$/, "");
+    const key = p.apiKey === undefined || p.apiKey === null ? "" : String(p.apiKey);
+    const secret = KEY_NAME.exec(key)?.[1];
+    out[name] = { upstream, ...(secret ? { secret } : key ? { key } : {}) };
+  }
+  return out;
+}
+
+// Pour le dot : chaque fournisseur passe par la passerelle, sans clé (pi en veut une : un leurre).
+export function dotModels(model, vault = "http://dot-vault:8080") {
+  const out = JSON.parse(JSON.stringify(model ?? {}));
+  out.providers ??= {};
+  for (const [name, p] of Object.entries(out.providers)) {
+    if (!p?.baseUrl) continue;
+    p.baseUrl = `${vault}/model/${encodeURIComponent(name)}`;
+    p.apiKey = "dot-vault";
+  }
+  return out;
+}
+
 export function extract(file, dir) {
   const { meta, body } = read(file);
   const data = body.toJS() ?? {};
@@ -83,7 +123,7 @@ export function extract(file, dir) {
   mkdirSync(dir, { recursive: true });
   const lines = Object.entries(env).map(([k, v]) => `${k}=${v === null || v === undefined ? "" : String(v).replace(/\n/g, " ")}`);
   writeFileSync(join(dir, "env"), lines.join("\n") + "\n");
-  writeFileSync(join(dir, "models.json"), JSON.stringify(data.model ?? { providers: {} }, null, 2) + "\n");
+  writeFileSync(join(dir, "models.json"), JSON.stringify(dotModels(data.model ?? { providers: {} }), null, 2) + "\n");
   writeFileSync(join(dir, "meta.json"), JSON.stringify({ name: meta.name, description: meta.description ?? "", onclic: meta.onclic ?? "chat" }) + "\n");
 }
 
@@ -107,11 +147,12 @@ env:
   DOT_PIDS: 2048
   TZ: Europe/Paris
 
-# Les providers de pi (facultatif). baseUrl passe par le coffre, apiKey est un {{NOM}} du vault.
+# Les providers de pi (facultatif). baseUrl : le vrai serveur du modèle ; apiKey : un {{NOM}} du vault.
+# Le dot ne voit ni l'un ni l'autre : il passe par le coffre, qui ajoute la clé.
 model:
   providers:
     local:
-      baseUrl: http://dot-vault:8080/http/host.docker.internal:8080/v1
+      baseUrl: http://host.docker.internal:8080/v1
       api: openai-completions
       apiKey: "{{MODEL_KEY}}"
       models:

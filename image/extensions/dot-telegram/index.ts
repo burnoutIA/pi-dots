@@ -8,8 +8,8 @@
 //   - commandes : /new (nouvelle conversation), /status, /pause, /resume.
 //
 // Configuration : TELEGRAM_OWNER_ID (l'identifiant de la personne, seule écoutée). Le jeton du bot
-// n'est pas dans l'environnement du dot : les appels passent par le coffre (DOT_VAULT), qui
-// remplace {{TELEGRAM_TOKEN}} par sa valeur. Hors coffre, TELEGRAM_BOT_TOKEN marche aussi.
+// n'est pas dans l'environnement du dot : les appels passent par la passerelle Telegram du coffre
+// (DOT_VAULT/telegram/<méthode>), qui ajoute le jeton. Hors coffre, TELEGRAM_BOT_TOKEN marche aussi.
 // Sans identifiant, l'extension ne fait rien.
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -29,8 +29,8 @@ interface Attachment {
 const TOKEN = process.env.TELEGRAM_BOT_TOKEN?.trim() ?? "";
 const VAULT = process.env.DOT_VAULT?.trim().replace(/\/$/, "") ?? "";
 const OWNER = Number(process.env.TELEGRAM_OWNER_ID);
-const API = TOKEN ? `https://api.telegram.org/bot${TOKEN}` : VAULT ? `${VAULT}/https/api.telegram.org/bot{{TELEGRAM_TOKEN}}` : "";
-const FILE_API = TOKEN ? `https://api.telegram.org/file/bot${TOKEN}` : VAULT ? `${VAULT}/https/api.telegram.org/file/bot{{TELEGRAM_TOKEN}}` : "";
+const API = TOKEN ? `https://api.telegram.org/bot${TOKEN}` : VAULT ? `${VAULT}/telegram` : "";
+const FILE_API = TOKEN ? `https://api.telegram.org/file/bot${TOKEN}` : VAULT ? `${VAULT}/telegram/file` : "";
 const HOME = process.env.DOT_HOME ?? "/dot";
 const FILES = join(HOME, "workspace", "files");
 const LOCK = join(process.env.PI_CODING_AGENT_DIR ?? HOME, "telegram.lock");

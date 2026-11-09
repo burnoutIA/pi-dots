@@ -29,7 +29,7 @@ import https from "node:https";
 import net from "node:net";
 import { dirname, join } from "node:path";
 import { Transform } from "node:stream";
-import { patchVault, readVault } from "../dotfile.mjs";
+import { modelProviders, patchVault, readModel, readVault } from "../dotfile.mjs";
 import { readMail } from "./imap.mjs";
 import { createGate } from "./gate.mjs";
 import { createQuarantine } from "./quarantine.mjs";
@@ -136,9 +136,22 @@ function parseVault() {
   }
   return { next, pending: raw._pending ?? null };
 }
+// Les fournisseurs du modèle (nœud model du .dot) : où envoyer les appels, et avec quelle clé.
+let providers = {};
+const readProviders = () => {
+  try {
+    return modelProviders(readModel(CONFIG_FILE));
+  } catch {
+    return providers;
+  }
+};
+// Les secrets qui ne servent qu'aux passerelles : le dot ne peut pas les placer lui-même.
+const gatewayOnly = () => new Set([TELEGRAM_SECRET, ...Object.values(providers).map((p) => p.secret).filter(Boolean)]);
+
 function load() {
   const read = parseVault();
   vault = read.next;
+  providers = readProviders();
   pending = read.pending;
   seenStamp = fileStamp();
 }
@@ -188,6 +201,7 @@ async function reload() {
   lastReadError = "";
   const before = vault.secrets;
   vault = next;
+  providers = readProviders();
   // Les secrets remplis ou changés à la main (les noms seulement, jamais les valeurs).
   const changed = Object.keys(next.secrets).filter((n) => filled(next.secrets[n]) && valueKey(before[n]) !== valueKey(next.secrets[n]));
   for (const name of changed) accessTokens.delete(name);
@@ -480,7 +494,11 @@ async function relay(req, res, scheme, rest, search) {
     headers["content-length"] = String(body.length);
   }
 
+  const reserved = gatewayOnly();
   for (const name of used) {
+    if (reserved.has(name)) {
+      throw Object.assign(new Error(`le secret ${name} ne sert qu'au coffre (${name === TELEGRAM_SECRET ? "passerelle Telegram : http://dot-vault:8080/telegram/<méthode>" : "passerelle du modèle"}) : il ne se place pas dans une requête`), { status: 403, denied: true, secret: name });
+    }
     const secret = vault.secrets[name];
     if (!allowedFor(secret, host, port)) {
       throw Object.assign(new Error(`le secret ${name} n'a pas le droit d'aller vers ${host}:${port} (autorisé : ${secret.hosts.join(", ")})`), { status: 403, denied: true, secret: name });
@@ -496,17 +514,7 @@ async function relay(req, res, scheme, rest, search) {
   // Une réponse compressée ne se relit pas : on la demande en clair dès qu'un secret est parti.
   if (used.size) headers["accept-encoding"] = "identity";
 
-  // Un appel au modèle (pi l'étiquette x-dot-role) attend son tour : un seul à la fois.
-  const role = req.headers["x-dot-role"];
-  if (role !== undefined && gate.enabled && !READ_METHODS.has(String(req.method).toUpperCase())) {
-    const caller = role === "worker" ? "run" : "conversation";
-    const { promise, cancel } = gate.acquire(role);
-    let turn = null;
-    res.on("close", () => (turn ? turn.release() : cancel()));
-    turn = await promise;
-    if (res.destroyed) return turn.release();
-    if (turn.waitedMs >= 1000) log("model.wait", { caller, waitedMs: turn.waitedMs, ahead: turn.ahead });
-  }
+  if (!(await waitTurn(req, res))) return;
 
   forward(req, res, target, headers, address, {
     body,
@@ -516,6 +524,76 @@ async function relay(req, res, scheme, rest, search) {
       if (status >= 500) log("net.error", { host, status, secrets: [...used] });
     },
   });
+}
+
+// Un appel au modèle (pi l'étiquette x-dot-role) attend son tour : un seul à la fois. Faux si
+// l'appelant est parti entre-temps.
+async function waitTurn(req, res) {
+  const role = req.headers["x-dot-role"];
+  if (role === undefined || !gate.enabled || READ_METHODS.has(String(req.method).toUpperCase())) return true;
+  const caller = role === "worker" ? "run" : "conversation";
+  const { promise, cancel } = gate.acquire(role);
+  let turn = null;
+  res.on("close", () => (turn ? turn.release() : cancel()));
+  turn = await promise;
+  if (res.destroyed) {
+    turn.release();
+    return false;
+  }
+  if (turn.waitedMs >= 1000) log("model.wait", { caller, waitedMs: turn.waitedMs, ahead: turn.ahead });
+  return true;
+}
+
+// --- Passerelles : le coffre appelle pour le dot, avec un secret que le dot ne place jamais --------
+
+// Les en-têtes où pi met la clé du modèle, selon l'API (OpenAI, Anthropic, Google, Azure).
+const AUTH_HEADERS = ["authorization", "x-api-key", "x-goog-api-key", "api-key"];
+
+// Le modèle : http://dot-vault:8080/model/<fournisseur>/<chemin> → le serveur du .dot, avec sa clé.
+async function modelGateway(req, res, name, rest, search) {
+  const p = providers[decodeURIComponent(name ?? "")];
+  if (!p) throw Object.assign(new Error(`fournisseur inconnu : ${name} (nœud model du fichier du dot)`), { status: 404 });
+  const target = new URL(`${p.upstream}/${rest.join("/")}${search}`);
+  const host = target.hostname.toLowerCase();
+  const port = Number(target.port || (target.protocol === "https:" ? 443 : 80));
+  let key = p.key ?? "";
+  if (p.secret) {
+    if (!filled(vault.secrets[p.secret])) throw Object.assign(new Error(`la clé du modèle (${p.secret}) n'est pas remplie dans le fichier du dot`), { status: 503, secret: p.secret });
+    key = await valueOf(p.secret);
+  }
+  const headers = {};
+  for (const [h, value] of Object.entries(req.headers)) if (!HOP.has(h) && h !== "x-dot-role" && !h.startsWith("x-vault")) headers[h] = value;
+  // La clé ne va que là où pi l'attend, à la place du leurre ; sans clé, le leurre est retiré.
+  for (const h of AUTH_HEADERS) {
+    if (headers[h] === undefined) continue;
+    if (!key) delete headers[h];
+    else headers[h] = h === "authorization" ? `${/^\s*(\w+)\s/.exec(String(headers[h]))?.[1] ?? "Bearer"} ${key}` : key;
+  }
+  // Le serveur du modèle est celui que la personne a écrit : permis même sur la machine ou le réseau local.
+  const address = await resolveAllowed(host, port, true);
+  if (key) headers["accept-encoding"] = "identity";
+  if (!(await waitTurn(req, res))) return;
+  forward(req, res, target, headers, address, {
+    redact: p.secret ? await redactions(new Set([p.secret])) : key ? [[Buffer.from(key), Buffer.from("{{clé}}")]] : [],
+    onStatus: (status) => {
+      if (status === 401 && p.secret) accessTokens.delete(p.secret);
+      if (status >= 500) log("net.error", { host, status, gateway: "model" });
+    },
+  });
+}
+
+// Telegram : http://dot-vault:8080/telegram/<méthode> et /telegram/file/<chemin> → l'API du bot.
+async function telegramGateway(req, res, rest, search) {
+  const token = vault.secrets[TELEGRAM_SECRET]?.value;
+  if (!token) throw Object.assign(new Error(`${TELEGRAM_SECRET} n'est pas rempli dans le fichier du dot`), { status: 503 });
+  const file = rest[0] === "file";
+  const target = new URL(`${TELEGRAM_API}/${file ? "file/" : ""}bot${token}/${(file ? rest.slice(1) : rest).join("/")}${search}`);
+  const port = Number(target.port || (target.protocol === "https:" ? 443 : 80));
+  const address = await resolveAllowed(target.hostname, port, true);
+  const headers = {};
+  for (const [h, value] of Object.entries(req.headers)) if (!HOP.has(h) && !AUTH_HEADERS.includes(h)) headers[h] = value;
+  headers["accept-encoding"] = "identity";
+  forward(req, res, target, headers, address, { redact: await redactions(new Set([TELEGRAM_SECRET])) });
 }
 
 // --- Demandes de secrets ------------------------------------------------------------------------
@@ -838,7 +916,11 @@ async function mail(req, res) {
   const user = await substitute(String(body.user ?? ""), used);
   const password = await substitute(String(body.password ?? ""), used);
   if (!used.size) return reply(res, 400, "user et password doivent être des {{NOM}} du coffre, pas des valeurs");
+  const reserved = gatewayOnly();
   for (const name of used) {
+    if (reserved.has(name)) {
+      throw Object.assign(new Error(`le secret ${name} ne sert qu'au coffre (${name === TELEGRAM_SECRET ? "passerelle Telegram : http://dot-vault:8080/telegram/<méthode>" : "passerelle du modèle"}) : il ne se place pas dans une requête`), { status: 403, denied: true, secret: name });
+    }
     const secret = vault.secrets[name];
     if (!allowedFor(secret, host, port)) {
       log("net.denied", { secret: name, host, port, error: "serveur non autorisé pour ce secret" });
@@ -869,6 +951,8 @@ async function onRequest(req, res) {
     const url = new URL(req.url ?? "/", "http://vault");
     const [, first, ...rest] = url.pathname.split("/");
     if (first === "https" || first === "http") return await relay(req, res, first, rest, url.search);
+    if (first === "model") return await modelGateway(req, res, rest[0], rest.slice(1), url.search);
+    if (first === "telegram") return await telegramGateway(req, res, rest, url.search);
     if (first === "_vault") return await control(req, res, rest.join("/"));
     return reply(
       res,
@@ -880,6 +964,7 @@ async function onRequest(req, res) {
         "         ou un corps JSON / formulaire / texte (POST, PUT… avec l'en-tête x-vault-body: fill),",
         "         et {{basic:USER:PASS}} pour un en-tête Authorization: Basic.",
         "         Un secret en lecture seule n'accepte que GET/HEAD : pour un login en POST, demande-le avec \"readOnly\": false.",
+        "Le modèle et Telegram passent par leurs passerelles (/model/…, /telegram/…) : leurs clés ne se placent pas.",
         "Secrets : GET http://dot-vault:8080/_vault/secrets",
         "Demander un secret : POST http://dot-vault:8080/_vault/request",
         'Élargir un secret à d\'autres serveurs : POST http://dot-vault:8080/_vault/extend {"secrets": ["NOM"], "hosts": ["…"], "purpose": "…"}',

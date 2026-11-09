@@ -36,10 +36,10 @@ env:
   TELEGRAM_OWNER_ID: "123456"
   TZ: Europe/Paris
 
-# Les providers de pi : baseUrl passe par le coffre, apiKey est un {{NOM}} du vault.
+# Les providers de pi : baseUrl est le vrai serveur du modèle, apiKey le {{NOM}} de sa clé dans vault.
 model:
   providers:
-    local: { baseUrl: "http://dot-vault:8080/http/host.docker.internal:8080/v1", api: openai-completions, apiKey: "{{MODEL_KEY}}", models: [ … ] }
+    local: { baseUrl: "http://host.docker.internal:8080/v1", api: openai-completions, apiKey: "{{MODEL_KEY}}", models: [ … ] }
 
 # Les secrets : lus et mis à jour par le coffre seul.
 vault:
@@ -49,6 +49,7 @@ vault:
 ```
 
 - **Le dot ne voit jamais ce fichier.** Au démarrage, l'application en extrait seulement `env` et `model` pour lui. Seul le coffre lit le nœud `vault`, et il y ajoute les secrets que tu lui donnes **en gardant tes commentaires**.
+- **Le modèle passe par le coffre** : le dot ne reçoit ni l'adresse du serveur ni la clé. Il appelle `http://dot-vault:8080/model/<provider>/…`, et le coffre envoie l'appel au serveur de `baseUrl` en y ajoutant la clé. L'ancienne forme (`baseUrl: http://dot-vault:8080/http/<serveur>/…`) marche toujours.
 - **Garde-fou** : `./dot start` refuse un réglage de `env` qui ressemble à un secret (`…_API_KEY`, `…TOKEN`…), ainsi qu'une clé en clair dans `model`.
 - **Les modèles** : au démarrage, le dot demande à chaque provider compatible OpenAI la liste de ses modèles (`GET <baseUrl>/models`, par le coffre) et ajoute ceux qui ne sont pas déclarés. Le modèle par défaut reste `DOT_MODEL` ; les autres se choisissent ensuite (`/model`, ou le menu de l'application). Un modèle déclaré dans `models` garde son réglage. `discover: false` sur un provider garde sa liste telle quelle (utile chez un fournisseur qui liste des centaines de modèles).
 - **Le fichier contient tes secrets en clair** : il est créé lisible par toi seul. Garde-le comme un trousseau de clés.
@@ -216,6 +217,7 @@ Le dot n'a **aucun accès direct au réseau**. Il vit sur un réseau interne où
 - **Internet** passe par le coffre, qui sert de proxy. pi, `curl`, `git`, `pip`, `npm`, `apt`, Node et le navigateur l'utilisent déjà.
 - **Réseau local et machine hôte** : refusés, sauf les adresses listées dans `allow` et les serveurs nommés par un secret.
 - **Secrets** : le dot ne connaît que leurs noms. Il écrit `{{NOM}}` dans ses requêtes, envoyées par `http://dot-vault:8080/https/<serveur>/…`, et le coffre met la vraie valeur au passage.
+- **Le modèle et Telegram** ont chacun leur passerelle (`/model/…`, `/telegram/…`) : le coffre y ajoute lui-même la clé du modèle et le jeton du bot. Le dot ne peut pas placer ces deux secrets dans une requête.
 
 ### Les secrets : une liste nom → valeur (le nœud `vault` du fichier `.dot`)
 
@@ -235,7 +237,7 @@ vault:
 | `hosts` | **obligatoire** : les seuls serveurs vers lesquels ce secret peut partir. Sans ça, le dot pourrait l'envoyer n'importe où |
 | `readOnly` | facultatif : une requête qui porte ce secret ne peut que lire (`GET`, `HEAD`, `OPTIONS`, `PROPFIND`, `REPORT`) |
 
-Dans une requête du dot : `Authorization: Bearer {{MODEL_KEY}}`, ou `Authorization: Basic {{basic:SERVICE_USER:SERVICE_PASSWORD}}`. Les marqueurs marchent aussi dans l'adresse (`/bot{{TELEGRAM_TOKEN}}/…`).
+Dans une requête du dot : `Authorization: Bearer {{SERVICE_KEY}}`, ou `Authorization: Basic {{basic:SERVICE_USER:SERVICE_PASSWORD}}`. Les marqueurs marchent aussi dans l'adresse. La clé du modèle (celle que nomme `apiKey`) et `TELEGRAM_TOKEN` n'y servent pas : leurs passerelles s'en chargent.
 
 Les mails (IMAP) ne sont pas du web : le coffre les lit lui-même, en lecture seule (`POST http://dot-vault:8080/_vault/mail`), avec un identifiant et un mot de passe donnés en `{{NOM}}`. Il ouvre les dossiers en consultation et ne marque rien comme lu.
 

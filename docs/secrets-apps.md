@@ -94,7 +94,7 @@ Aucune n'est parfaite seule ; il faut toutes les passer pour obtenir un secret.
 
 ## Migration
 
-1. Passerelles du modèle et de Telegram, puis la configuration de pi et l'extension Telegram qui les utilisent.
+1. ✅ Passerelles du modèle et de Telegram, puis la configuration de pi et l'extension Telegram qui les utilisent. Leurs clés ne se placent plus dans le relais.
 2. Conteneur `dot-outils` : construction depuis les sources, porte des secrets, manifeste, vérification automatique, empreinte.
 3. La lecture des mails devient la première app, livrée avec l'image : elle valide le cadre sur du code qui existe déjà.
 4. Agent relecteur et parcours de mise en service.

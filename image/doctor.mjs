@@ -66,7 +66,7 @@ else if (custom?.baseUrl) {
 // --- Telegram ---
 if (process.env.TELEGRAM_OWNER_ID) {
   try {
-    const r = await get(`${VAULT}/https/api.telegram.org/bot%7B%7BTELEGRAM_TOKEN%7D%7D/getWebhookInfo`);
+    const r = await get(`${VAULT}/telegram/getWebhookInfo`);
     const info = JSON.parse(r.text).result ?? {};
     if (r.status !== 200) fail("Telegram", r.text.slice(0, 120).trim());
     else if (info.pending_update_count > 0) warn("Telegram", `${info.pending_update_count} message(s) en attente : le dot ne lit peut-être plus le bot`);

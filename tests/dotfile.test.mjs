@@ -43,8 +43,28 @@ test("extract : le dot reçoit env et model, jamais le vault", () => {
   assert.match(env, /^DOT_INTERFACE=rpc$/m);
   assert.match(env, /^TELEGRAM_OWNER_ID=42$/m);
   const models = readFileSync(join(dir, "run", "models.json"), "utf8");
-  assert.match(models, /\{\{MODEL_KEY\}\}/);
-  assert.doesNotMatch(env + models, /sk-abc/, "aucune valeur secrète ne sort");
+  const local = JSON.parse(models).providers.local;
+  assert.equal(local.baseUrl, "http://dot-vault:8080/model/local", "le dot passe par la passerelle du coffre");
+  assert.equal(local.apiKey, "dot-vault", "un leurre : ni la clé, ni son nom");
+  assert.doesNotMatch(env + models, /sk-abc|MODEL_KEY|h:1/, "ni valeur, ni nom de secret, ni serveur réel");
+});
+
+test("les fournisseurs vus du coffre : le vrai serveur et le nom de la clé, ancienne forme comprise", () => {
+  assert.deepEqual(
+    lib.modelProviders({ providers: {
+      ancien: { baseUrl: "http://dot-vault:8080/http/host.docker.internal:4748/v1", apiKey: "{{MODEL_KEY}}" },
+      nouveau: { baseUrl: "https://api.example.com/v1/", apiKey: "{{ CLE }}" },
+      sans: { baseUrl: "http://h:1/v1" },
+      litteral: { baseUrl: "http://h:2/v1", apiKey: "lm-studio" },
+      integre: { models: [] },
+    } }),
+    {
+      ancien: { upstream: "http://host.docker.internal:4748/v1", secret: "MODEL_KEY" },
+      nouveau: { upstream: "https://api.example.com/v1", secret: "CLE" },
+      sans: { upstream: "http://h:1/v1" },
+      litteral: { upstream: "http://h:2/v1", key: "lm-studio" },
+    },
+  );
 });
 
 test("extract refuse un secret dans env ou une clé en clair dans model", () => {
