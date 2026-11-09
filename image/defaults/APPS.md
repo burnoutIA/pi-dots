@@ -1,0 +1,39 @@
+# Écrire une app
+
+Une app te donne des fonctions précises sur un service qui demande un secret (`lister_factures(mois)`, `lire_mails(dossier)`). Elle tourne hors de ta portée, dans `dot-outils`, et détient elle-même ses secrets : tu reçois ses résultats, jamais ce qui a servi à les obtenir.
+
+## Le dossier
+
+`/dot/apps/<nom>/` (minuscules, chiffres, tirets), avec :
+
+- son code, **en sources seulement** : pas de binaire, pas de `node_modules/` ni de `.venv/` ;
+- au plus 50 000 caractères de code (réglage `DOT_APP_MAX_CHARS`, fichiers de verrouillage non comptés). Au-delà, découpe : une app par service ;
+- ses dépendances **figées** : `package.json` à versions exactes avec `package-lock.json` (sans script d'installation), ou `requirements.txt` en `paquet==1.2.3`, dépendances indirectes comprises (elles sont installées sans résolution) ;
+- son manifeste, `app.yaml` :
+
+```yaml
+name: factures
+description: Lire les factures de mon compte fournisseur.
+functions:
+  lister_factures: Les factures d'un mois (date, montant, numéro).
+secrets:
+  FACTURES_USER: Identifiant du compte fournisseur
+  FACTURES_PASSWORD: Mot de passe du compte fournisseur
+hosts: [ "espace-client.example.com:443" ]
+run: [ "node", "server.js" ]
+```
+
+Node et Python sont pris en charge.
+
+## Le code
+
+- C'est un **serveur MCP en stdio** : une requête JSON-RPC par ligne sur l'entrée, une réponse par ligne sur la sortie (le SDK MCP officiel le fait). Ses outils portent les noms de `functions`. N'écris rien d'autre sur la sortie ; tes traces vont sur la sortie d'erreur.
+- **Un secret se demande à la porte**, au moment où il sert : `GET $DOT_SECRETS_URL/<NOM>` avec l'en-tête `Authorization: Bearer $DOT_APP_TOKEN`. Seuls ceux du manifeste sont donnés. Ils ne sont jamais dans l'environnement ni dans un fichier, et ne doivent jamais revenir dans une réponse.
+- **Le réseau** : l'app sort par le proxy déjà réglé (`HTTPS_PROXY`), vers les seuls serveurs de `hosts`.
+- Une réponse contient le résultat utile, rien de plus.
+
+## La mise en service
+
+`POST http://dot-vault:8080/_vault/app {"name": "<nom>"}`. Le coffre vérifie le cadre et répond tout de suite : la raison d'un refus, ou les secrets qui manquent. La personne est prévenue ; elle remplit les secrets sur sa machine, et l'app démarre. Ses fonctions arrivent alors comme tes outils (`mcp__app-<nom>__<fonction>`).
+
+`GET http://dot-vault:8080/_vault/apps` : tes apps et leur état (`secrets` : en attente de la personne ; `active`). Une modification du code n'a d'effet qu'après une nouvelle demande de mise en service.

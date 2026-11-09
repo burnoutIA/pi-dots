@@ -21,7 +21,7 @@
 // Le reste du trafic (HTTPS_PROXY) passe par le proxy sortant : internet ouvert, adresses privées
 // refusées sauf celles de `allow`.
 
-import { appendFileSync, mkdirSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { lookup } from "node:dns/promises";
 import { randomBytes } from "node:crypto";
 import http from "node:http";
@@ -34,6 +34,7 @@ import { readMail } from "./imap.mjs";
 import { createGate } from "./gate.mjs";
 import { createQuarantine } from "./quarantine.mjs";
 import { createGuard } from "./guard.mjs";
+import { BUILD_HOSTS, createApps } from "./apps.mjs";
 
 const CONFIG_FILE = process.env.VAULT_CONFIG ?? "/vault/dot.dot";
 // Le même fichier, vu de la machine : pour dire à la personne où il est.
@@ -85,6 +86,53 @@ const guard = createGuard({
 });
 const HELD_DAYS = Number(process.env.VAULT_HELD_DAYS ?? 7);
 
+// Les apps (voir apps.mjs) et dot-outils, qui les fait tourner. Le jeton de dot-outils est donné par
+// la machine au démarrage, au coffre et à dot-outils seulement.
+// Il est rangé à la racine du dossier du dot (.outils.token), que le dot ne voit pas.
+const OUTILS_TOKEN_FILE = process.env.VAULT_OUTILS_TOKEN_FILE ?? join(dirname(CONFIG_FILE), ".outils.token");
+const outilsToken = () => {
+  try {
+    return readFileSync(OUTILS_TOKEN_FILE, "utf8").trim();
+  } catch {
+    return "";
+  }
+};
+const apps = createApps({
+  root: dirname(CONFIG_FILE),
+  store: process.env.VAULT_APPS ?? join(dirname(CONFIG_FILE), ".apps"),
+  token: outilsToken,
+  maxChars: () => Number(process.env.VAULT_APP_MAX_CHARS) || undefined,
+  secrets: () => vault.secrets,
+});
+// L'adresse de dot-outils sur le réseau du dot : ce qui en vient sans identité d'app est refusé.
+const OUTILS_HOST = process.env.VAULT_OUTILS_HOST ?? "dot-outils";
+let outilsIps = { at: 0, ips: new Set() };
+async function fromOutils(req) {
+  if (Date.now() - outilsIps.at > 30_000) {
+    let ips = new Set();
+    try {
+      ips = new Set((await lookup(OUTILS_HOST, { all: true })).map((a) => a.address));
+    } catch {}
+    outilsIps = { at: Date.now(), ips };
+  }
+  const ip = String(req.socket?.remoteAddress ?? "").replace(/^::ffff:/, "");
+  return outilsIps.ips.has(ip);
+}
+// Au proxy : qui demande ? Une app (ou sa construction) ne joint que ses serveurs ; dot-outils sans
+// identité d'app, rien. null : le dot, avec ses règles.
+async function proxyCaller(req, host, port) {
+  const who = apps.whoIs(req.headers["proxy-authorization"]);
+  if (!who) {
+    if (await fromOutils(req)) throw Object.assign(new Error("dot-outils : une app sort avec son identité (HTTPS_PROXY donné par dot-outils)"), { status: 403, denied: true });
+    return null;
+  }
+  if (!who.active) throw Object.assign(new Error(`app ${who.name} : pas active (ses secrets ne sont pas tous remplis)`), { status: 403, denied: true });
+  const hosts = who.kind === "build" ? BUILD_HOSTS : who.hosts;
+  if (!hosts.some((p) => matches(p, host, port))) throw Object.assign(new Error(`app ${who.name}${who.kind === "build" ? " (construction)" : ""} : ${host}:${port} n'est pas dans ses serveurs (${hosts.join(", ") || "aucun"})`), { status: 403, denied: true });
+  // Un serveur nommé exactement (pas un joker) peut être sur le réseau local, comme pour un secret.
+  return { ...who, named: hosts.some((p) => !p.startsWith("*") && matches(p, host, port)) };
+}
+
 // La personne est prévenue une fois par session exposée qu'un changement attend sa décision. Elle
 // décide depuis sa machine : la conversation Telegram et le chat local passent par le dot.
 const noticed = new Set();
@@ -96,6 +144,18 @@ function heldNotice(sessions) {
     `⏸ Le dot a lu un contenu qui ressemble à une injection. Les changements qu'il voulait ensuite faire sur lui-même (mémoire, skills, tâches, objectifs…) sont mis de côté : rien n'est appliqué.\n` +
       `Pour les voir et décider, depuis ta machine : ./dot ${DOT_NAME ? `@${DOT_NAME} ` : ""}quarantaine (sans réponse, ils sont jetés au bout de ${HELD_DAYS} jours).\n` +
       `Si c'est notre conversation qui l'a lu, /new la libère tout de suite ; sinon elle repart d'elle-même après un moment sans échange.`,
+  );
+}
+
+// Une app demande des secrets : la personne les remplit sur sa machine, et c'est ce qui vaut accord.
+async function appNotice(app) {
+  const lines = app.missing.map((n) => `    ${n}: { value: "", app: ${app.name} }`);
+  await notify(
+    `🧩 Le dot veut mettre en service l'app « ${app.name} » : ${app.description}\n` +
+      `Fonctions : ${Object.entries(app.functions).map(([f, d]) => `${f} (${d})`).join(" ; ")}\n` +
+      `Serveurs : ${app.hosts.join(", ") || "aucun"}\n\n` +
+      `Si tu es d'accord, remplis sur ta machine, dans ${fileLabel()} (nœud vault.secrets), et jamais ici :\n${lines.join("\n")}\n` +
+      `L'app démarre quand tout est rempli. Sans réponse, rien ne se passe.`,
   );
 }
 
@@ -131,7 +191,9 @@ function parseVault() {
   for (const [name, secret] of Object.entries(next.secrets)) {
     if (!NAME.test(name)) throw new Error(`nom de secret invalide : ${name} (MAJUSCULES_ET_CHIFFRES)`);
     if (!secret || typeof secret !== "object") throw new Error(`secret ${name} : { value: "…", hosts: [ … ] } attendu`);
-    if (!Array.isArray(secret.hosts) || !secret.hosts.length) throw new Error(`secret ${name} : « hosts » manquant (où il a le droit d'aller)`);
+    if (secret.app !== undefined && !/^[a-z][a-z0-9-]{0,39}$/.test(String(secret.app))) throw new Error(`secret ${name} : app « ${secret.app} » (le nom d'une app du dot)`);
+    if (secret.app === undefined && (!Array.isArray(secret.hosts) || !secret.hosts.length)) throw new Error(`secret ${name} : « hosts » manquant (où il a le droit d'aller)`);
+    if (secret.app !== undefined) secret.hosts = []; // une app ne sort que vers les serveurs de son manifeste
     if (secret.oauth && !secret.oauth.tokenUrl) throw new Error(`secret ${name} : oauth.tokenUrl manquant (adresse de renouvellement du jeton)`);
   }
   return { next, pending: raw._pending ?? null };
@@ -145,8 +207,13 @@ const readProviders = () => {
     return providers;
   }
 };
-// Les secrets qui ne servent qu'aux passerelles : le dot ne peut pas les placer lui-même.
-const gatewayOnly = () => new Set([TELEGRAM_SECRET, ...Object.values(providers).map((p) => p.secret).filter(Boolean)]);
+// Les secrets qui ne servent qu'aux passerelles et aux apps : le dot ne peut pas les placer lui-même.
+const gatewayOnly = () =>
+  new Set([TELEGRAM_SECRET, ...Object.values(providers).map((p) => p.secret).filter(Boolean), ...Object.entries(vault.secrets).filter(([, s]) => s?.app).map(([n]) => n)]);
+const reservedReason = (name) => {
+  const where = name === TELEGRAM_SECRET ? "à la passerelle Telegram (http://dot-vault:8080/telegram/<méthode>)" : vault.secrets[name]?.app ? `à l'app « ${vault.secrets[name].app} » (ses fonctions, chez toi en MCP)` : "à la passerelle du modèle";
+  return `le secret ${name} ne sert qu'${where} : il ne se place pas dans une requête`;
+};
 
 function load() {
   const read = parseVault();
@@ -349,8 +416,9 @@ function onConnect(req, client, head) {
   // erreur sans écouteur ferait tomber le coffre, donc tout le réseau du dot.
   let upstream;
   client.on("error", () => upstream?.destroy());
-  resolveAllowed(host, port)
-    .then((address) => {
+  proxyCaller(req, host.toLowerCase(), port)
+    .then((app) => resolveAllowed(host, port, !!app?.named).then((address) => ({ app, address })))
+    .then(({ app, address }) => {
       upstream = net.connect(port, address, () => {
         client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
         if (head?.length) upstream.write(head);
@@ -358,7 +426,7 @@ function onConnect(req, client, head) {
         client.pipe(upstream);
       });
       upstream.on("error", () => client.destroy());
-      log("net.out", { method: "CONNECT", host, port });
+      log("net.out", { method: "CONNECT", host, port, ...(app ? { app: app.name, build: app.kind === "build" || undefined } : {}) });
     })
     .catch((error) => {
       log(error.denied ? "net.denied" : "net.error", { method: "CONNECT", host, port, error: error.message });
@@ -497,7 +565,7 @@ async function relay(req, res, scheme, rest, search) {
   const reserved = gatewayOnly();
   for (const name of used) {
     if (reserved.has(name)) {
-      throw Object.assign(new Error(`le secret ${name} ne sert qu'au coffre (${name === TELEGRAM_SECRET ? "passerelle Telegram : http://dot-vault:8080/telegram/<méthode>" : "passerelle du modèle"}) : il ne se place pas dans une requête`), { status: 403, denied: true, secret: name });
+      throw Object.assign(new Error(reservedReason(name)), { status: 403, denied: true, secret: name });
     }
     const secret = vault.secrets[name];
     if (!allowedFor(secret, host, port)) {
@@ -792,6 +860,50 @@ async function startRequest(res, request) {
 
 // Ce que le dot peut demander et consulter (jamais les valeurs).
 async function control(req, res, path) {
+  // dot-outils : les apps actives, et la porte de leurs secrets (avec son jeton).
+  if (path.startsWith("outils/")) {
+    if (!apps.isOutils(req.headers["x-outils-token"])) return reply(res, 403, "jeton de dot-outils attendu");
+    if (req.method === "GET" && path === "outils/apps") return reply(res, 200, { apps: apps.active() });
+    if (req.method === "GET" && path === "outils/secret") {
+      const q = new URL(req.url, "http://vault").searchParams;
+      const app = String(q.get("app") ?? "");
+      const name = String(q.get("name") ?? "");
+      if (!apps.secretFor(app, name)) {
+        log("app.secret.denied", { app, secret: name });
+        return reply(res, 403, `${name} : pas un secret rempli et rattaché à l'app ${app}`);
+      }
+      log("app.secret", { app, secret: name });
+      res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
+      return res.end(await valueOf(name));
+    }
+    return reply(res, 404, "GET /_vault/outils/apps, GET /_vault/outils/secret?app=…&name=…");
+  }
+  // Le dot : ses apps, et la mise en service d'une app qu'il a écrite.
+  if (req.method === "GET" && path === "apps") return reply(res, 200, { apps: apps.list() });
+  if (req.method === "POST" && path === "app") {
+    let body;
+    try {
+      body = await readBody(req);
+    } catch {
+      return reply(res, 400, 'corps JSON attendu : {"name": "<nom du dossier dans /dot/apps>"}');
+    }
+    // Une session exposée ne met pas d'app en service (même par une commande) : le coffre ne sait pas
+    // laquelle demande, il attend que plus aucune ne le soit.
+    if (guard.open().length) return reply(res, 409, { ok: false, reason: "une session qui a lu un contenu suspect est en cours : la mise en service attend qu'elle soit finie. Redemande plus tard." });
+    const result = apps.request(String(body.name ?? ""));
+    if (!result.ok) {
+      log("app.refused", { app: body.name, reason: result.reason });
+      return reply(res, 422, { ok: false, reason: result.reason });
+    }
+    log("app.requested", { app: result.name, hash: result.hash.slice(0, 12), missing: result.missing });
+    if (result.missing.length) await appNotice(result);
+    return reply(res, 200, {
+      ...result,
+      message: result.missing.length
+        ? `Cadre respecté. L'app démarrera quand la personne aura rempli ses secrets (${result.missing.join(", ")}) ; elle est prévenue.`
+        : "Cadre respecté, secrets remplis : l'app démarre, ses fonctions arrivent dans quelques secondes.",
+    });
+  }
   if (req.method === "GET" && path === "secrets") {
     const list = Object.entries(vault.secrets).filter(([, s]) => filled(s)).map(([name, s]) => ({ name, hosts: s.hosts, readOnly: !!s.readOnly, kind: s.oauth ? "oauth" : "valeur" }));
     const waiting = pending ? { id: pending.id, type: pending.type, names: pending.names ?? pending.fields.map((f) => f.name) } : null;
@@ -919,7 +1031,7 @@ async function mail(req, res) {
   const reserved = gatewayOnly();
   for (const name of used) {
     if (reserved.has(name)) {
-      throw Object.assign(new Error(`le secret ${name} ne sert qu'au coffre (${name === TELEGRAM_SECRET ? "passerelle Telegram : http://dot-vault:8080/telegram/<méthode>" : "passerelle du modèle"}) : il ne se place pas dans une requête`), { status: 403, denied: true, secret: name });
+      throw Object.assign(new Error(reservedReason(name)), { status: 403, denied: true, secret: name });
     }
     const secret = vault.secrets[name];
     if (!allowedFor(secret, host, port)) {
@@ -942,14 +1054,17 @@ async function onRequest(req, res) {
     if (/^https?:\/\//i.test(req.url ?? "")) {
       const target = new URL(req.url);
       const port = Number(target.port || 80);
-      const address = await resolveAllowed(target.hostname, port);
-      log("net.out", { method: req.method, host: target.hostname, port });
+      const app = await proxyCaller(req, target.hostname.toLowerCase(), port);
+      const address = await resolveAllowed(target.hostname, port, !!app?.named);
+      log("net.out", { method: req.method, host: target.hostname, port, ...(app ? { app: app.name } : {}) });
       const headers = {};
       for (const [name, value] of Object.entries(req.headers)) if (!HOP.has(name)) headers[name] = value;
       return forward(req, res, target, headers, address);
     }
     const url = new URL(req.url ?? "/", "http://vault");
     const [, first, ...rest] = url.pathname.split("/");
+    // dot-outils ne parle au coffre que par sa porte (le relais et les passerelles sont au dot).
+    if (await fromOutils(req) && !(first === "_vault" && rest[0] === "outils")) return reply(res, 403, "dot-outils : seulement /_vault/outils/…");
     if (first === "https" || first === "http") return await relay(req, res, first, rest, url.search);
     if (first === "model") return await modelGateway(req, res, rest[0], rest.slice(1), url.search);
     if (first === "telegram") return await telegramGateway(req, res, rest, url.search);
@@ -974,7 +1089,7 @@ async function onRequest(req, res) {
         '  {"secrets": [{"name": "SERVICE_USER", "label": "Identifiant du service"}], "hosts": ["*.example.com"], "readOnly": true, "purpose": "…"}',
         "",
         "Secrets disponibles :",
-        ...Object.entries(vault.secrets).filter(([, s]) => filled(s)).map(([n, s]) => `- ${n} → ${s.hosts.join(", ")}${s.readOnly ? " (lecture seule)" : ""}`),
+        ...Object.entries(vault.secrets).filter(([, s]) => filled(s)).map(([n, s]) => `- ${n} → ${s.app ? `app ${s.app}` : s.hosts.join(", ")}${s.readOnly ? " (lecture seule)" : ""}`),
       ].join("\n"),
     );
   } catch (error) {

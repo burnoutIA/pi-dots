@@ -43,6 +43,7 @@ import { eventPrompt, mcpDirectSection, memorySection, planPrompt, todoPrompt } 
 import { checkpoints, runWorker } from "./runs.ts";
 import { registerTools } from "./tools.ts";
 import { applyAccepted, idleExposed, injections, prepareRun } from "./injection.ts";
+import { apps } from "./apps.ts";
 
 // pi --continue reprend la conversation avec le modèle qu'elle avait, pas le défaut des réglages :
 // un DOT_MODEL changé dans le .dot est donc imposé une fois (un /model ultérieur reste respecté).
@@ -105,6 +106,7 @@ export default function (pi: ExtensionAPI) {
 
   const tools = registerTools(pi);
   injections(pi); // conversation et runs : tout résultat venu du dehors est analysé
+  apps(pi); // conversation et runs : les apps en marche dans dot-outils
   if (WORKER) {
     checkpoints(pi);
     return;

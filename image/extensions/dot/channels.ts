@@ -71,6 +71,9 @@ export const PROBLEM_TYPES: Record<string, string> = {
   "injection.reverted": "changements retirés (session exposée)",
   "injection.guard": "gardien du coffre en erreur",
   "injection.apply.failed": "changement accepté qui a échoué",
+  "app.failed": "app qui ne démarre pas",
+  "app.exit": "app arrêtée d'elle-même",
+  "app.secret.denied": "secret refusé à une app",
 };
 export function problems(): string {
   const since = Date.now() - 24 * 3600_000;

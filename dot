@@ -114,7 +114,7 @@ if [ -n "$TARGET" ]; then
   valid_name "$NAME" || { echo "Nom de fichier invalide : $(basename "$DOTFILE") (minuscules, chiffres et tirets)." >&2; exit 1; }
   # Deux copies d'un même dot, à deux endroits, ont chacune leurs conteneurs.
   ID="$(id_of "$NAME" "$DIR")"
-  VAULT="$ID-vault"; NET_INTERNAL="$ID-net"
+  VAULT="$ID-vault"; OUTILS="$ID-outils"; NET_INTERNAL="$ID-net"
   STATE="$DIR/state"; RUN="$STATE/.run"
   remember "$NAME" "$DIR"
   # Ce que les outils de la machine (tools/*.py) doivent savoir du dot visé.
@@ -158,6 +158,7 @@ start_vault() {
     -e "DOT_NAME=$NAME"
     -e "VAULT_MODEL_SLOTS=$(setting DOT_MODEL_SLOTS)"
     -e "VAULT_RUN_MINUTES=$(setting DOT_RUN_MINUTES)"
+    -e "VAULT_APP_MAX_CHARS=$(setting DOT_APP_MAX_CHARS)"
     --add-host host.docker.internal:host-gateway
     --entrypoint node
   )
@@ -168,6 +169,34 @@ start_vault() {
     $ENGINE run "${args[@]}" --network "$NET_EXTERNAL" "$IMAGE" /opt/dot/vault/vault.mjs >/dev/null
     $ENGINE network connect --alias dot-vault "$NET_INTERNAL" "$VAULT"
   fi
+}
+
+# dot-outils : les apps du dot (voir docs/secrets-apps.md), hors de sa portée. Elles sont lues dans
+# .apps/ (la copie figée par le coffre), en lecture seule. Le jeton qui le relie au coffre est rangé à
+# la racine du dossier (.outils.token, lisible par la personne seule), que le dot ne voit pas.
+start_outils() {
+  running "$OUTILS" && return
+  $ENGINE rm -f "$OUTILS" >/dev/null 2>&1 || true
+  mkdir -p "$DIR/.apps"
+  if [ ! -s "$DIR/.outils.token" ]; then
+    (umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$DIR/.outils.token")
+  fi
+  local args=(
+    -d --name "$OUTILS" --hostname dot-outils
+    --memory 1g --cpus 2 --pids-limit 512
+    -v "$DIR/.apps:/apps:ro"
+    -v "$STATE/logs:/logs"
+    -e "OUTILS_TOKEN=$(cat "$DIR/.outils.token")"
+    -e "DOT_VAULT=$PROXY"
+    -e "TZ=$(setting TZ)"
+    --entrypoint node
+  )
+  if [ "$ENGINE" = podman ]; then
+    args+=(--userns keep-id --network "$NET_INTERNAL:alias=dot-outils")
+  else
+    args+=(--network "$NET_INTERNAL" --network-alias dot-outils)
+  fi
+  $ENGINE run "${args[@]}" "$IMAGE" /opt/dot/outils/outils.mjs >/dev/null
 }
 
 copy_dot() { # source destination vierge(0|1)
@@ -183,7 +212,7 @@ copy_dot() { # source destination vierge(0|1)
   else
     if [ "$ENGINE" = podman ]; then podman unshare cp -a "$src/." "$dest/"; else cp -a "$src/." "$dest/"; fi
     [ "$sname" != "$dname" ] && mv "$dest/$sname.dot" "$dest/$dname.dot"
-    rm -rf "$dest/state/.run" "$dest/state/channel/rpc.sock"
+    rm -rf "$dest/state/.run" "$dest/state/channel/rpc.sock" "$dest/.outils.token"
   fi
   mkdir -p "$dest"/{skills,extensions,state}
   remember "$dname" "$dest"
@@ -293,6 +322,7 @@ DESKTOP
     network "$NET_INTERNAL" --internal
     network "$NET_EXTERNAL"
     start_vault
+    start_outils
 
     $ENGINE rm -f "$ID" >/dev/null 2>&1 || true
     memory="$(setting DOT_MEMORY)"; cpus="$(setting DOT_CPUS)"; pids="$(setting DOT_PIDS)"
@@ -305,7 +335,7 @@ DESKTOP
       --env-file "$RUN/env"
       -e "DOT_VAULT=$PROXY"
       -e "HTTP_PROXY=$PROXY" -e "HTTPS_PROXY=$PROXY" -e "http_proxy=$PROXY" -e "https_proxy=$PROXY"
-      -e "NO_PROXY=dot-vault,localhost,127.0.0.1" -e "no_proxy=dot-vault,localhost,127.0.0.1"
+      -e "NO_PROXY=dot-vault,dot-outils,localhost,127.0.0.1" -e "no_proxy=dot-vault,dot-outils,localhost,127.0.0.1"
       -e "NODE_USE_ENV_PROXY=1"
       # Sa vie, ses skills, ses extensions, ses providers (model). Jamais son fichier .dot.
       -v "$STATE:/dot"
@@ -322,10 +352,11 @@ DESKTOP
   stop)
     # podman sans root (Ubuntu) peut échouer à couper son processus réseau (pasta) quand le dernier
     # conteneur part : « rootless netns: kill network process ». Sans conséquence, on l'ignore.
-    quiet() { "$@" 2>&1 | grep -v -e "rootless netns" -e "^\s*\*" -e "^Error: removing container" -e "^$" -e "^$ID$" -e "^$VAULT$" >&2 || true; }
+    quiet() { "$@" 2>&1 | grep -v -e "rootless netns" -e "^\s*\*" -e "^Error: removing container" -e "^$" -e "^$ID$" -e "^$VAULT$" -e "^$OUTILS$" >&2 || true; }
     if running "$ID"; then quiet $ENGINE stop -t 20 "$ID"; fi
+    if running "$OUTILS"; then quiet $ENGINE stop -t 5 "$OUTILS"; fi
     if running "$VAULT"; then quiet $ENGINE stop -t 5 "$VAULT"; fi
-    $ENGINE rm -f "$ID" "$VAULT" >/dev/null 2>&1 || true
+    $ENGINE rm -f "$ID" "$OUTILS" "$VAULT" >/dev/null 2>&1 || true
     echo "Dot « $NAME » arrêté. Il reprendra au prochain démarrage."
     ;;
   restart)

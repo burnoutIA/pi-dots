@@ -95,7 +95,7 @@ Aucune n'est parfaite seule ; il faut toutes les passer pour obtenir un secret.
 ## Migration
 
 1. ✅ Passerelles du modèle et de Telegram, puis la configuration de pi et l'extension Telegram qui les utilisent. Leurs clés ne se placent plus dans le relais.
-2. Conteneur `dot-outils` : construction depuis les sources, porte des secrets, manifeste, vérification automatique, empreinte.
+2. ✅ Conteneur `dot-outils` : construction depuis les sources, porte des secrets, manifeste, vérification automatique, empreinte. Une app est un serveur MCP en stdio, servi au dot en HTTP par un superviseur (une seule initialisation, réponses masquées). Le dot l'écrit dans `state/apps/<nom>/` ; le coffre vérifie le cadre et en garde la copie figée dans `.apps/<nom>/`. Elle devient active quand chacun de ses secrets est rempli et marqué `app: <nom>` ; d'ici l'étape 4, le coffre envoie les lignes à remplir sans les écrire lui-même. Une session exposée ne met pas d'app en service. **Limite** : les apps d'un même dot partagent `dot-outils`, sous le même utilisateur ; elles ne sont pas isolées les unes des autres.
 3. La lecture des mails devient la première app, livrée avec l'image : elle valide le cadre sur du code qui existe déjà.
 4. Agent relecteur et parcours de mise en service.
 5. Retrait du relais à `{{NOM}}` et des consignes du dot qui en parlent ; mise à jour du README.

@@ -2,7 +2,8 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { createHmac } from "node:crypto";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -229,7 +230,7 @@ test("passerelle du modèle : le coffre envoie au serveur du .dot, avec la clé 
 test("les clés des passerelles ne se placent pas dans le relais", async () => {
   const r = await call(svc("/v1"), { headers: { authorization: "Bearer {{MODEL_KEY}}" } });
   assert.equal(r.status, 403);
-  assert.match(await r.text(), /ne sert qu'au coffre/);
+  assert.match(await r.text(), /ne sert qu'à la passerelle du modèle/);
   assert.equal((await call(`/http/127.0.0.1:${telegramPort}/bot{{TELEGRAM_TOKEN}}/getMe`)).status, 403);
 });
 
@@ -457,4 +458,62 @@ test("quarantaine : la personne décide depuis sa machine ; un accord est fait p
   assert.equal((await post("accepted/done", { id: a.id, ok: true })).status, 404);
   // La décision ne passe que par la porte d'administration, que le dot ne joint pas.
   assert.equal((await call("/_vault/held/decide", { method: "POST", body: JSON.stringify({ id: a.id, accept: true }) })).status, 404);
+});
+
+test("apps : mise en service par le cadre, accord en remplissant le secret, porte réservée à dot-outils", async () => {
+  const post = (path, body) => call(`/_vault/${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  writeFileSync(join(dir, ".outils.token"), "jeton-outils\n");
+  const app = join(dir, "state", "apps", "demo");
+  mkdirSync(app, { recursive: true });
+  writeFileSync(join(app, "server.js"), "// rien\n");
+  writeFileSync(join(app, "app.yaml"), `name: demo\ndescription: Une démo.\nfunctions:\n  saluer: Dit bonjour.\nsecrets:\n  DEMO_KEY: La clé de démo\nhosts: [ "127.0.0.1:${servicePort}" ]\nrun: [ "node", "server.js" ]\n`);
+
+  // Hors du cadre : refusée, avec la raison.
+  writeFileSync(join(app, "lib.so"), "x");
+  const refused = await post("app", { name: "demo" });
+  assert.equal(refused.status, 422);
+  assert.match((await refused.json()).reason, /binaire/);
+  (await import("node:fs")).rmSync(join(app, "lib.so"));
+
+  const before = sent.length;
+  const r = await post("app", { name: "demo" });
+  assert.equal(r.status, 200);
+  const body = await r.json();
+  assert.equal(body.status, "secrets");
+  assert.deepEqual(body.missing, ["DEMO_KEY"]);
+  assert.match(sent.slice(before).join("\n"), /DEMO_KEY: \{ value: "", app: demo \}/, "la personne reçoit la ligne à remplir");
+  assert.ok(readFileSync(join(dir, ".apps", "demo", "src", "server.js")), "une copie figée, hors de portée du dot");
+
+  const outils = (path, token = "jeton-outils") => call(`/_vault/outils/${path}`, { headers: { "x-outils-token": token } });
+  assert.equal((await outils("apps", "faux")).status, 403, "la porte de dot-outils demande son jeton");
+  assert.deepEqual((await (await outils("apps")).json()).apps, [], "pas active tant que le secret n'est pas rempli");
+
+  // La personne remplit le secret et le rattache à l'app : c'est l'accord.
+  patchVault(CONFIG, { secrets: { DEMO_KEY: { value: "demo-s3cret", app: "demo" } } });
+  await settle();
+  const active = (await (await outils("apps")).json()).apps;
+  assert.deepEqual(active.map((a) => [a.name, a.status, a.run]), [["demo", "active", ["node", "server.js"]]]);
+  assert.equal(await (await outils("secret?app=demo&name=DEMO_KEY")).text(), "demo-s3cret");
+  assert.equal((await outils("secret?app=demo&name=KEY")).status, 403, "un secret hors de son manifeste");
+  assert.equal((await outils("secret?app=autre&name=DEMO_KEY")).status, 403);
+  const listed = await (await call("/_vault/apps")).json();
+  assert.doesNotMatch(JSON.stringify(listed), /demo-s3cret/, "le dot voit l'état de ses apps, jamais les valeurs");
+
+  // Le dot ne place pas le secret d'une app lui-même.
+  const relay = await call(svc("/v1"), { headers: { authorization: "Bearer {{DEMO_KEY}}" } });
+  assert.equal(relay.status, 403);
+  assert.match(await relay.text(), /ne sert qu'à l'app « demo »/);
+
+  // Au proxy : l'app sort avec son identité, vers ses serveurs seulement.
+  const connect = (target, user, pass) =>
+    new Promise((resolve) => {
+      const req = http.request({ host: "127.0.0.1", port: vaultPort, method: "CONNECT", path: target, headers: user ? { "proxy-authorization": "Basic " + Buffer.from(`${user}:${pass}`).toString("base64") } : {} });
+      req.on("connect", (res, socket) => (socket.destroy(), resolve(res.statusCode)));
+      req.on("error", () => resolve(0));
+      req.end();
+    });
+  const id = createHmac("sha256", "jeton-outils").update("app:demo").digest("hex");
+  assert.equal(await connect(`127.0.0.1:${servicePort}`, "app-demo", id), 200);
+  assert.equal(await connect("127.0.0.1:1", "app-demo", id), 403, "un serveur hors de son manifeste");
+  assert.equal(await connect(`127.0.0.1:${servicePort}`, "app-demo", "faux"), 403, "une identité fausse retombe aux règles du dot (adresse privée refusée)");
 });

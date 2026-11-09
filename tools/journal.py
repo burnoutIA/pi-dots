@@ -17,7 +17,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 LOGS = Path(os.environ.get("DOT_STATE") or Path(__file__).resolve().parent.parent / "state") / "logs"
-PROBLEMS = {"telegram.conflict", "notify.blocked", "model.down", "model.up", "loop.suspect", "run.capped", "todo.stuck", "heartbeat.error", "pi.exit", "schedule.skipped", "net.denied", "net.error", "oauth.error", "injection.suspect", "injection.detector", "injection.held", "injection.held.lost", "injection.signal", "injection.reverted", "injection.guard", "injection.apply.failed"}
+PROBLEMS = {"telegram.conflict", "notify.blocked", "model.down", "model.up", "loop.suspect", "run.capped", "todo.stuck", "heartbeat.error", "pi.exit", "schedule.skipped", "net.denied", "net.error", "oauth.error", "injection.suspect", "injection.detector", "injection.held", "injection.held.lost", "injection.signal", "injection.reverted", "injection.guard", "injection.apply.failed", "app.refused", "app.failed", "app.exit", "app.secret.denied", "outils.vault"}
 
 
 def hour(iso: str) -> str:
@@ -99,6 +99,25 @@ def describe(e) -> str:
         return f"🧠 oublié : {e.get('match')}"
     if t == "skills.broken":
         return f"⚠ skills non chargés (en-tête manquant) : {', '.join(e.get('skills') or [])}"
+    if t == "app.requested":
+        missing = e.get("missing") or []
+        return f"🧩 app {e.get('app')} : cadre respecté" + (f", en attente de ses secrets ({', '.join(missing)})" if missing else ", secrets remplis")
+    if t == "app.refused":
+        return f"🧩 app {e.get('app')} refusée : {short(e.get('reason'), 150)}"
+    if t == "app.start":
+        return f"🧩 app {e.get('app')} en marche"
+    if t == "app.stop":
+        return f"🧩 app {e.get('app')} arrêtée"
+    if t == "app.failed":
+        return f"⚠ app {e.get('app')} : ne démarre pas · {short(e.get('error'), 200)}"
+    if t == "app.exit":
+        return f"⚠ app {e.get('app')} s'est arrêtée (code {e.get('code')}) : relancée dans 30 s"
+    if t == "app.secret":
+        return f"🔑 app {e.get('app')} : a reçu {e.get('secret')}"
+    if t == "app.secret.denied":
+        return f"⛔ app {e.get('app')} : {e.get('secret')} refusé (pas un secret rempli et rattaché à elle)"
+    if t == "outils.vault":
+        return f"⚠ dot-outils ne joint pas le coffre : {short(e.get('error'), 150)}"
     if t == "mail.read":
         return f"✉ coffre : mails lus ({e.get('action')} {e.get('folder', '')}, {e.get('count')}) sur {e.get('host')}"
     if t == "injection.suspect":

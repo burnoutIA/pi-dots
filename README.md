@@ -145,6 +145,7 @@ Valeurs par défaut entre parenthèses :
 | `DOT_MEMORY`, `DOT_CPUS`, `DOT_PIDS` | plafonds du conteneur (8g, 4, 2048) |
 | `DOT_RECHECK_MINUTES` | en autonomie `libre`, un objectif dont le plan n'a rien changé n'est réexaminé qu'après ce délai (60) |
 | `DOT_RUN_MINUTES` | durée maximale d'un run de travail (30) |
+| `DOT_APP_MAX_CHARS` | taille maximale du code d'une app, en caractères (50000) |
 | `DOT_EXPOSED_IDLE_MINUTES` | une conversation qui a lu un contenu suspect repart d'une conversation neuve après ce temps sans échange (30) |
 | `DOT_AUTONOMY` | `prudent` (par défaut) : seul, un run ne crée ni objectif, ni tâche planifiée, ni veille, il te les propose ; un plan inchangé attend un changement du projet. `libre` : il crée ce qu'il juge utile, et un plan inchangé est réexaminé après `DOT_RECHECK_MINUTES` |
 | `DOT_MODEL_SLOTS` | appels au modèle en même temps, par le coffre (1 ; 0 : pas de file) |
@@ -236,10 +237,20 @@ vault:
 | `value` | la valeur (ou `oauth` : `clientId`, `clientSecret`, `refreshToken`, `tokenUrl`, pour un jeton que le coffre renouvelle lui-même) |
 | `hosts` | **obligatoire** : les seuls serveurs vers lesquels ce secret peut partir. Sans ça, le dot pourrait l'envoyer n'importe où |
 | `readOnly` | facultatif : une requête qui porte ce secret ne peut que lire (`GET`, `HEAD`, `OPTIONS`, `PROPFIND`, `REPORT`) |
+| `app` | le secret appartient à une app du dot (voir plus bas) : seule elle le reçoit, et `hosts` n'a pas lieu d'être |
 
 Dans une requête du dot : `Authorization: Bearer {{SERVICE_KEY}}`, ou `Authorization: Basic {{basic:SERVICE_USER:SERVICE_PASSWORD}}`. Les marqueurs marchent aussi dans l'adresse. La clé du modèle (celle que nomme `apiKey`) et `TELEGRAM_TOKEN` n'y servent pas : leurs passerelles s'en chargent.
 
 Les mails (IMAP) ne sont pas du web : le coffre les lit lui-même, en lecture seule (`POST http://dot-vault:8080/_vault/mail`), avec un identifiant et un mot de passe donnés en `{{NOM}}`. Il ouvre les dossiers en consultation et ne marque rien comme lu.
+
+### Les apps : un service à secret, sans que le dot touche au secret
+
+Pour un service qui demande un mot de passe ou une clé, le dot écrit une **app** : un petit serveur MCP qui tourne à part, dans `dot-outils`, et détient lui-même ses secrets. Le dot n'en reçoit que les résultats, par des fonctions précises (`lister_factures`, `lire_mails`…).
+
+- **Le dot la propose** : il écrit son code et son manifeste (ce qu'elle fait, ses fonctions, ses secrets, les serveurs qu'elle joint), puis demande sa mise en service. Le coffre vérifie qu'elle reste lisible : du code source seulement, `DOT_APP_MAX_CHARS` au plus, des dépendances à versions exactes. Il en garde une copie figée, hors de portée du dot.
+- **Tu es prévenu** (Telegram), avec ce que fait l'app et les lignes à ajouter dans `vault.secrets` : `NOM: { value: "", app: <nom> }`.
+- **Tu donnes ton accord en remplissant ces secrets** sur ta machine, jamais par Telegram. L'app démarre alors, et ses fonctions arrivent chez le dot sans redémarrage. Sans réponse, rien ne se passe.
+- **Pendant qu'elle tourne**, elle ne reçoit que ses secrets, ne joint que ses serveurs, et ses réponses au dot sont masquées. Une modification de son code par le dot n'a d'effet qu'après une nouvelle demande.
 
 ### Ajouter un secret : c'est le dot qui le demande
 
