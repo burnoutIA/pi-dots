@@ -38,7 +38,7 @@ process.env.DOT_HOME = dir;
 process.env.DOT_DETECTORS = fakeDetectors;
 process.env.DOT_VAULT = `http://127.0.0.1:${(vault.address() as any).port}`;
 const src = process.env.DOT_SRC ?? "/src";
-const { injections, prepareRun, applyAccepted } = await import(`${src}/extensions/dot/injection.ts`);
+const { injections, prepareRun, applyAccepted, idleExposed } = await import(`${src}/extensions/dot/injection.ts`);
 
 const handlers: Record<string, (e: any) => any> = {};
 injections({ on: (name: string, fn: any) => (handlers[name] = fn) });
@@ -71,6 +71,12 @@ test("une session exposée : un changement du dot est mis de côté chez le coff
   assert.equal(held.body.exposedBy.tool, "bash");
   assert.equal(await call("schedule", { action: "list" }), undefined);
   assert.equal(await call("todo", { action: "done", id: "t1" }), undefined);
+});
+
+test("une conversation exposée sans échange est remplacée, une fois ; une conversation active, non", async () => {
+  assert.equal(idleExposed(30), false, "un échange vient d'avoir lieu");
+  assert.equal(idleExposed(0), true, "sans échange depuis le délai");
+  assert.equal(idleExposed(0), false, "déjà en train d'être remplacée");
 });
 
 test("/new : la conversation repart non exposée, même si pi recharge les extensions", async () => {

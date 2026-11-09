@@ -150,6 +150,29 @@ async function post(path: string, body: unknown) {
   return res.json();
 }
 
+// La session en cours : un identifiant, et ce qui l'a exposée (null tant qu'elle ne l'est pas).
+// Gardée pour tout le processus : /new recharge les extensions, et la conversation exposée doit
+// être annoncée finie au coffre sous son vrai nom.
+interface InjectionState {
+  n: number;
+  session: string;
+  exposed: { tool: string; level: string; excerpt: string } | null;
+  lastActivity: number;
+  closing?: boolean;
+}
+const state = () => ((globalThis as any).__dotInjection ??= { n: 0, session: `${ROLE}-${process.pid}-0`, exposed: null, lastActivity: Date.now() }) as InjectionState;
+
+// Une conversation exposée sans échange depuis `minutes` : elle bloque les changements du dot pour
+// tous les runs (le coffre ne sait pas qui écrit). Elle est remplacée par une neuve, une fois.
+export function idleExposed(minutes: number): boolean {
+  const st = state();
+  if (OFF || ROLE !== "conversation" || !st.exposed || st.closing) return false;
+  if (Date.now() - st.lastActivity < minutes * 60_000) return false;
+  st.closing = true;
+  log("injection.idle", { session: st.session, minutes });
+  return true;
+}
+
 export function injections(pi: ExtensionAPI) {
   if (OFF) return;
   let detector: Promise<{ detector: Detector | null; chunks: (t: string) => string[] }> | null = null;
@@ -161,14 +184,11 @@ export function injections(pi: ExtensionAPI) {
         return { detector: null, chunks: (t: string) => [t] };
       }));
 
-  // La session en cours : un identifiant, et ce qui l'a exposée (null tant qu'elle ne l'est pas).
-  // Gardée pour tout le processus : /new recharge les extensions, et la conversation exposée doit
-  // être annoncée finie au coffre sous son vrai nom.
-  const st = ((globalThis as any).__dotInjection ??= { n: 0, session: `${ROLE}-${process.pid}-0`, exposed: null }) as {
-    n: number;
-    session: string;
-    exposed: { tool: string; level: string; excerpt: string } | null;
-  };
+  const st = state();
+  // Un échange avec la conversation : le délai d'inactivité repart.
+  const active = () => (st.lastActivity = Date.now());
+  pi.on("input", active);
+  pi.on("agent_end", active);
 
   pi.on("session_start", async (event: any) => {
     void load(); // chargé d'avance : le premier résultat n'attend pas
@@ -186,6 +206,8 @@ export function injections(pi: ExtensionAPI) {
       await post("ended", { session: st.session }).catch(() => {});
       st.session = `${ROLE}-${process.pid}-${++st.n}`;
       st.exposed = null;
+      st.closing = false;
+      active();
       return;
     }
     // Au démarrage, la conversation reprend son contexte (--continue) : si elle était exposée, elle
@@ -196,6 +218,7 @@ export function injections(pi: ExtensionAPI) {
       if (open.length) {
         st.session = open[0].session;
         st.exposed = { tool: "(avant le redémarrage)", level: "", excerpt: "" };
+        active(); // le délai repart du redémarrage
         log("injection.resumed", { session: st.session });
       }
     } catch {}

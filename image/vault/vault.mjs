@@ -94,7 +94,8 @@ function heldNotice(sessions) {
   for (const s of sessions) noticed.add(s);
   notify(
     `⏸ Le dot a lu un contenu qui ressemble à une injection. Les changements qu'il voulait ensuite faire sur lui-même (mémoire, skills, tâches, objectifs…) sont mis de côté : rien n'est appliqué.\n` +
-      `Pour les voir et décider, depuis ta machine : ./dot ${DOT_NAME ? `@${DOT_NAME} ` : ""}quarantaine (sans réponse, ils sont jetés au bout de ${HELD_DAYS} jours).`,
+      `Pour les voir et décider, depuis ta machine : ./dot ${DOT_NAME ? `@${DOT_NAME} ` : ""}quarantaine (sans réponse, ils sont jetés au bout de ${HELD_DAYS} jours).\n` +
+      `Si c'est notre conversation qui l'a lu, /new la libère tout de suite ; sinon elle repart d'elle-même après un moment sans échange.`,
   );
 }
 

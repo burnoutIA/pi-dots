@@ -88,6 +88,8 @@ Le coffre range la référence et la quarantaine à la racine du dossier du dot 
 
 **La fin de l'exposition** : une session exposée le reste jusqu'à sa fin annoncée par l'extension (un run qui s'arrête, la conversation à `/new`). Pour qu'une fin annoncée trop tôt ne serve à rien, un run reste exposé, pour le coffre, au moins `DOT_RUN_MINUTES` après l'alerte, soit sa durée maximale. La conversation exposée le reste après un redémarrage du dot, puisqu'elle reprend son contexte : l'extension retrouve son état auprès du coffre.
 
+**La conversation exposée ne bloque pas la nuit** : tant qu'elle est exposée, le coffre retire les changements du dot de tous les runs, puisqu'il ne sait pas qui écrit. Après `DOT_EXPOSED_IDLE_MINUTES` (30) sans échange, elle est remplacée par une conversation neuve, et tu en es prévenu. Le dot garde sa mémoire, ses objectifs et ses notes ; il perd le fil de l'échange. Jamais pendant un échange. `/new` la libère tout de suite.
+
 Pendant une exposition, le coffre ne sait pas quelle session a écrit un fichier : un changement fait en même temps par une autre session, non exposée, est mis en quarantaine lui aussi. Ça n'arrive qu'après une alerte, et ce qui est mis de côté t'est proposé.
 
 ## 3. Une exposition ne se transmet pas à la session suivante

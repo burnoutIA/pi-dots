@@ -38,11 +38,11 @@ import { nextAfter } from "./schedule.ts";
 import { MEMORY, UNTIL_CHANGE, type Plan, newId, nextWork, now, readPlan, updatePlan } from "./plan.ts";
 import { budgetSection, seedUsage } from "./budget.ts";
 import { channelCommands, resourcesFingerprint } from "./channels.ts";
-import { AUTONOMY, HOME, INBOX, INBOX_DONE, type Kind, LATE_SKIP_MS, MAX_RUNS, RECHECK_MINUTES, REVIEW_DAYS, SCHEDULES_FILE, TICK_MS, WATCHES_FILE, WORKER, changeState, cut, later, loadSchedules, loadState, loadWatches, local, shared, shell, stamp, writeJson } from "./common.ts";
+import { AUTONOMY, EXPOSED_IDLE_MINUTES, HOME, INBOX, INBOX_DONE, type Kind, LATE_SKIP_MS, MAX_RUNS, RECHECK_MINUTES, REVIEW_DAYS, SCHEDULES_FILE, TICK_MS, WATCHES_FILE, WORKER, changeState, cut, later, loadSchedules, loadState, loadWatches, local, shared, shell, stamp, writeJson } from "./common.ts";
 import { eventPrompt, mcpDirectSection, memorySection, planPrompt, todoPrompt } from "./prompts.ts";
 import { checkpoints, runWorker } from "./runs.ts";
 import { registerTools } from "./tools.ts";
-import { applyAccepted, injections, prepareRun } from "./injection.ts";
+import { applyAccepted, idleExposed, injections, prepareRun } from "./injection.ts";
 
 // pi --continue reprend la conversation avec le modèle qu'elle avait, pas le défaut des réglages :
 // un DOT_MODEL changé dans le .dot est donc imposé une fois (un /model ultérieur reste respecté).
@@ -396,6 +396,10 @@ export default function (pi: ExtensionAPI) {
     dueWatches(at);
     inbox();
     void applyAccepted(tools, ctx);
+    if (ctx?.isIdle?.() === true && idleExposed(EXPOSED_IDLE_MINUTES)) {
+      shared.send(`J'avais lu un contenu qui ressemble à une injection : sans échange depuis ${EXPOSED_IDLE_MINUTES} min, je repars d'une conversation neuve, pour que mon travail en autonomie puisse de nouveau retenir et planifier. Je garde ma mémoire, mes objectifs et mes notes ; le fil de notre échange est fermé.`);
+      void pi.sendUserMessage("/dot-new", { expandPromptTemplates: true });
+    }
     dueReview(at);
     dueProjectsMigration();
     watchResources();

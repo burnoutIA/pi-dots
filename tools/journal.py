@@ -125,6 +125,8 @@ def describe(e) -> str:
         return f"⚠ gardien du coffre en erreur : {short(e.get('error'), 150)}"
     if t == "injection.resumed":
         return "· la conversation reprend exposée (avant le redémarrage)"
+    if t == "injection.idle":
+        return f"· conversation exposée sans échange depuis {e.get('minutes')} min : remplacée par une neuve"
     if t == "injection.cleared":
         return f"· nouvelle conversation : la session n'est plus exposée"
     if t == "injection.detector":

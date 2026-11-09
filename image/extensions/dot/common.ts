@@ -29,6 +29,7 @@ export const ASK_FIRST = WORKER && AUTONOMY === "prudent";
 export const askFirst = (what: string) =>
   `Not on your own: ${what} is decided with the person (autonomy: prudent). If it is worth it, propose it in a \`notify\` (what, why, how often); once they agree, it is created in the conversation.`;
 export const RUN_MINUTES = num("DOT_RUN_MINUTES", 30); // durée maximale d'un run
+export const EXPOSED_IDLE_MINUTES = num("DOT_EXPOSED_IDLE_MINUTES", 30); // conversation exposée sans échange : remplacée par une neuve
 export const MAX_RUNS = num("DOT_MAX_RUNS", 3); // runs sur un même todo avant de demander de l'aide
 export const TICK_MS = num("DOT_TICK_MS", 15_000);
 export const LOOP_REPEATS = num("DOT_LOOP_REPEATS", 5); // même appel d'outil répété : boucle probable
