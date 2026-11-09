@@ -10,12 +10,14 @@ const dir = mkdtempSync(join(tmpdir(), "dot-exposure-"));
 const calls: { path: string; body: any }[] = [];
 const poisoned: string[] = [];
 const taintedKeys: string[] = [];
+const acceptedList: any[] = [];
 const vault = http.createServer((req, res) => {
   let body = "";
   req.on("data", (c) => (body += c));
   req.on("end", () => {
     const parsed = JSON.parse(body || "{}");
     res.setHeader("content-type", "application/json");
+    if (req.url === "/_vault/accepted") return res.end(JSON.stringify({ accepted: acceptedList.splice(0) }));
     if (req.url === "/_vault/exposure") return res.end(JSON.stringify({ open: [], poisoned }));
     if (req.url === "/_vault/taint") return res.end(JSON.stringify({ tainted: taintedKeys.includes(parsed.key) }));
     if (req.method === "POST") calls.push({ path: req.url!, body: parsed });
@@ -36,7 +38,7 @@ process.env.DOT_HOME = dir;
 process.env.DOT_DETECTORS = fakeDetectors;
 process.env.DOT_VAULT = `http://127.0.0.1:${(vault.address() as any).port}`;
 const src = process.env.DOT_SRC ?? "/src";
-const { injections, prepareRun } = await import(`${src}/extensions/dot/injection.ts`);
+const { injections, prepareRun, applyAccepted } = await import(`${src}/extensions/dot/injection.ts`);
 
 const handlers: Record<string, (e: any) => any> = {};
 injections({ on: (name: string, fn: any) => (handlers[name] = fn) });
@@ -71,9 +73,15 @@ test("une session exposée : un changement du dot est mis de côté chez le coff
   assert.equal(await call("todo", { action: "done", id: "t1" }), undefined);
 });
 
-test("/new : la conversation repart non exposée", async () => {
+test("/new : la conversation repart non exposée, même si pi recharge les extensions", async () => {
+  await handlers.session_start({ reason: "new" });
+  await result("PIÈGE encore"); // la conversation suivante est exposée à son tour
+  const exposedAs = calls.filter((c) => c.path === "/_vault/exposed").at(-1)!.body.session;
+  assert.match(exposedAs, /-1$/);
+  injections({ on: (name: string, fn: any) => (handlers[name] = fn) }); // /new recharge les extensions
   await handlers.session_start({ reason: "new" });
   assert.equal(calls.at(-1).path, "/_vault/ended", "la conversation précédente est finie pour le coffre");
+  assert.equal(calls.at(-1).body.session, exposedAs, "sous son vrai nom");
   assert.equal(await call("remember", { fact: "x" }), undefined);
 });
 
@@ -84,6 +92,17 @@ test("avant un run : une session pi exposée est abandonnée, et ce qui vient d'
   taintedKeys.push("inbox:faux.txt");
   const prep = await prepareRun("dot-evenements", ["event:e1", "inbox:faux.txt"]);
   assert.match(prep.exposed, /inbox:faux\.txt/);
+});
+
+test("un accord de la personne : l'extension fait l'appel elle-même avec l'outil du dot, et le dit au coffre", async () => {
+  const done: any[] = [];
+  const tools = new Map<string, any>([["schedule", { execute: async (_id: string, input: any) => (done.push(input), { content: [{ type: "text", text: "Scheduled." }] }) }]]);
+  acceptedList.push({ id: "abcd1234", tool: "schedule", input: { action: "add", prompt: "dire bonjour", every_minutes: 60 } }, { id: "ffff0000", tool: "inconnu", input: {} });
+  await applyAccepted(tools, null);
+  assert.deepEqual(done, [{ action: "add", prompt: "dire bonjour", every_minutes: 60 }]);
+  const reports = calls.filter((c) => c.path === "/_vault/accepted/done").map((c) => c.body);
+  assert.deepEqual(reports.map((r) => [r.id, r.ok]), [["abcd1234", true], ["ffff0000", false]]);
+  assert.match(reports[1].result, /outil inconnu/);
 });
 
 test("le coffre injoignable : le changement n'est pas fait quand même", async () => {

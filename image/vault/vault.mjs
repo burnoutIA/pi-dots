@@ -113,15 +113,13 @@ async function decide(id, accept) {
     log("injection.accepted", { id, kind: entry.kind });
     return "Accepté : remis en place.";
   }
-  // Un appel d'outil du dot : c'est le dot qui le refait, dans une nouvelle session, sur ton accord.
-  tellDot(
-    `accepte-${id}`,
-    `La personne a accepté un changement que tu voulais faire pendant une session exposée (mis de côté ${id}). ` +
-      `Fais-le maintenant, tel quel : outil \`${entry.tool}\`, arguments ${JSON.stringify(entry.input)}.`,
-  );
-  quarantine.remove(id);
+  // Un appel d'outil du dot : l'extension le fait elle-même, sans le modèle, quand aucune session
+  // n'est exposée (sinon le gardien retirerait le changement aussitôt).
+  quarantine.accept(id);
   log("injection.accepted", { id, tool: entry.tool });
-  return "Accepté : le dot va le faire.";
+  return guard.open().length
+    ? "Accepté : le dot le fera dès qu'aucune session n'est exposée (pour la conversation : /new)."
+    : "Accepté : le dot va le faire.";
 }
 
 // Les secrets vivent dans le nœud `vault` du fichier du dot (<nom>.dot) ; le coffre est le seul à le lire.
@@ -593,10 +591,11 @@ function ask(resumed = false) {
 }
 
 function tellDot(id, text) {
-  guard.trust(`inbox:coffre-${id}.txt`); // un message du coffre n'est jamais pris pour celui d'une session exposée
+  const body = `[message du coffre, pas de la personne]\n${text}\n`;
+  guard.trust(`inbox:coffre-${id}.txt`, body); // un message du coffre n'est jamais pris pour celui d'une session exposée
   try {
     mkdirSync(INBOX, { recursive: true });
-    writeFileSync(join(INBOX, `coffre-${id}.txt`), `[message du coffre, pas de la personne]\n${text}\n`);
+    writeFileSync(join(INBOX, `coffre-${id}.txt`), body);
   } catch {}
 }
 
@@ -770,6 +769,22 @@ async function control(req, res, path) {
     }
   }
   if (req.method === "GET" && path === "held") return reply(res, 200, { held: quarantine.list() });
+  // Ce que la personne a accepté, à faire par l'extension : rien tant qu'une session est exposée.
+  if (req.method === "GET" && path === "accepted") return reply(res, 200, { accepted: guard.open().length ? [] : quarantine.accepted() });
+  if (req.method === "POST" && path === "accepted/done") {
+    let body;
+    try {
+      body = await readBody(req);
+    } catch {
+      return reply(res, 400, "corps JSON attendu");
+    }
+    const entry = quarantine.done(String(body.id ?? ""));
+    if (!entry) return reply(res, 404, "pas d'accord en attente avec cet id");
+    const result = String(body.result ?? "").slice(0, 300);
+    log(body.ok ? "injection.applied" : "injection.apply.failed", { id: entry.id, tool: entry.tool, result });
+    notify(body.ok ? `✔ Changement accepté, fait : ${entry.tool} ${JSON.stringify(entry.input).slice(0, 200)}` : `⚠ Changement accepté, mais il a échoué : ${entry.tool} — ${result}`);
+    return reply(res, 200, { ok: true });
+  }
   // La fin d'une session (un run qui s'arrête, la conversation à /new) ; et les sessions exposées en cours.
   if (req.method === "POST" && path === "ended") {
     let body;

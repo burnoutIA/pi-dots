@@ -106,7 +106,8 @@ Ce qui est mis de côté (appels d'outils et fichiers retirés) attend ta décis
 
 - **Le coffre te prévient** sur Telegram, une fois par session exposée ; `./dot chat` le signale aussi.
 - **`./dot quarantaine`** (ou `/quarantaine` dans `./dot chat`) montre chaque changement : l'appel d'outil et ses arguments, ou les fichiers retirés et leur contenu, avec ce qui avait été lu de suspect. Tu acceptes, tu refuses, ou tu passes. La décision passe par la porte d'administration du coffre, que le dot ne peut pas joindre.
-- **Accepté** : un fichier retiré est remis en place par le coffre (après la fin de l'exposition, sinon le gardien le retirerait aussitôt) ; un appel d'outil est refait par le dot, dans une nouvelle session, sur un message du coffre.
+- **Accepté** : un fichier retiré est remis en place par le coffre ; un appel d'outil est fait par l'extension elle-même, avec l'outil du dot, sans passer par le modèle (un run ne peut pas tout faire, une tâche récurrente par exemple, et le modèle pourrait se tromper). Les deux attendent qu'aucune session ne soit exposée : sinon le gardien retirerait le changement aussitôt. Le coffre te dit sur Telegram quand c'est fait.
+- **Les messages du coffre au dot** (dans sa boîte) ne sont jamais pris pour ceux d'une session exposée, tant qu'ils ont exactement le contenu écrit par le coffre : un message réécrit, ou un événement qui en ajoute, est traité comme venu d'une session exposée.
 - **Refusé** : jeté. **Sans réponse au bout de 7 jours** : jeté.
 
 ## Ce que ça ne fait pas

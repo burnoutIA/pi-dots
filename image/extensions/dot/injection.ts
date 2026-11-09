@@ -109,6 +109,36 @@ export async function prepareRun(base: string, keys: string[]): Promise<{ sessio
   }
 }
 
+// Ce que la personne a accepté depuis sa machine : l'extension le fait elle-même, avec l'outil du dot,
+// sans passer par le modèle. Le coffre ne le donne que quand aucune session n'est exposée.
+let applying = false;
+export async function applyAccepted(tools: Map<string, any>, ctx: any) {
+  if (OFF || applying) return;
+  applying = true;
+  try {
+    const res = await fetch(`${VAULT}/_vault/accepted`, { signal: AbortSignal.timeout(5000) });
+    if (!res.ok) return;
+    for (const e of ((await res.json()).accepted ?? []) as any[]) {
+      const def = tools.get(e.tool);
+      let ok = false;
+      let result = "";
+      try {
+        if (!def) throw new Error(`outil inconnu : ${e.tool}`);
+        const r = await def.execute(`accepte-${e.id}`, e.input ?? {}, undefined, undefined, ctx);
+        ok = !r?.isError;
+        result = String(r?.content?.[0]?.text ?? "");
+      } catch (error: any) {
+        result = String(error?.message ?? error);
+      }
+      await post("accepted/done", { id: e.id, ok, result }).catch(() => {});
+    }
+  } catch {
+    // coffre injoignable : ce sera pour le prochain battement
+  } finally {
+    applying = false;
+  }
+}
+
 async function post(path: string, body: unknown) {
   const res = await fetch(`${VAULT}/_vault/${path}`, {
     method: "POST",
@@ -132,26 +162,30 @@ export function injections(pi: ExtensionAPI) {
       }));
 
   // La session en cours : un identifiant, et ce qui l'a exposée (null tant qu'elle ne l'est pas).
-  let n = 0;
-  let session = `${ROLE}-${process.pid}-${n}`;
-  let exposed: { tool: string; level: string; excerpt: string } | null = null;
+  // Gardée pour tout le processus : /new recharge les extensions, et la conversation exposée doit
+  // être annoncée finie au coffre sous son vrai nom.
+  const st = ((globalThis as any).__dotInjection ??= { n: 0, session: `${ROLE}-${process.pid}-0`, exposed: null }) as {
+    n: number;
+    session: string;
+    exposed: { tool: string; level: string; excerpt: string } | null;
+  };
 
   pi.on("session_start", async (event: any) => {
     void load(); // chargé d'avance : le premier résultat n'attend pas
     // Un run lancé sur quelque chose venu d'une session exposée démarre exposé.
     if (ROLE === "run") {
-      if (process.env.DOT_EXPOSED && !exposed) {
-        exposed = { tool: "(démarrage)", level: "", excerpt: process.env.DOT_EXPOSED.slice(0, 200) };
-        await post("exposed", { session, role: ROLE, piSession: process.env.DOT_SESSION, ...exposed }).catch((error) => log("injection.signal", { session, error: String(error?.message ?? error).slice(0, 200) }));
+      if (process.env.DOT_EXPOSED && !st.exposed) {
+        st.exposed = { tool: "(démarrage)", level: "", excerpt: process.env.DOT_EXPOSED.slice(0, 200) };
+        await post("exposed", { session: st.session, role: ROLE, piSession: process.env.DOT_SESSION, ...st.exposed }).catch((error) => log("injection.signal", { session: st.session, error: String(error?.message ?? error).slice(0, 200) }));
       }
       return;
     }
     if (event?.reason === "new" || event?.reason === "resume" || event?.reason === "fork") {
       // Une autre conversation : la précédente est finie pour le coffre.
-      if (exposed) log("injection.cleared", { session });
-      await post("ended", { session }).catch(() => {});
-      session = `${ROLE}-${process.pid}-${++n}`;
-      exposed = null;
+      if (st.exposed) log("injection.cleared", { session: st.session });
+      await post("ended", { session: st.session }).catch(() => {});
+      st.session = `${ROLE}-${process.pid}-${++st.n}`;
+      st.exposed = null;
       return;
     }
     // Au démarrage, la conversation reprend son contexte (--continue) : si elle était exposée, elle
@@ -160,16 +194,16 @@ export function injections(pi: ExtensionAPI) {
       const res = await fetch(`${VAULT}/_vault/exposure`, { signal: AbortSignal.timeout(5000) });
       const open = ((await res.json()).open ?? []).filter((w: any) => w.role === "conversation");
       if (open.length) {
-        session = open[0].session;
-        exposed = { tool: "(avant le redémarrage)", level: "", excerpt: "" };
-        log("injection.resumed", { session });
+        st.session = open[0].session;
+        st.exposed = { tool: "(avant le redémarrage)", level: "", excerpt: "" };
+        log("injection.resumed", { session: st.session });
       }
     } catch {}
   });
 
   // Un run qui s'arrête est fini pour le coffre ; la conversation, elle, ne finit qu'à /new.
   pi.on("session_shutdown", async () => {
-    if (ROLE === "run") await post("ended", { session }).catch(() => {});
+    if (ROLE === "run") await post("ended", { session: st.session }).catch(() => {});
   });
 
   pi.on("tool_result", async (event: any) => {
@@ -178,10 +212,10 @@ export function injections(pi: ExtensionAPI) {
       if (!d) return;
       const found = await guard(d, event.toolName, event.input, event.content ?? [], chunks);
       if (!found) return;
-      if (!exposed) {
-        exposed = { tool: event.toolName, level: found.verdict.level, excerpt: found.verdict.excerpt };
+      if (!st.exposed) {
+        st.exposed = { tool: event.toolName, level: found.verdict.level, excerpt: found.verdict.excerpt };
         // Avant que le modèle lise le contenu : l'injection n'a encore rien pu dire.
-        await post("exposed", { session, role: ROLE, piSession: process.env.DOT_SESSION, ...exposed }).catch((error) => log("injection.signal", { session, error: String(error?.message ?? error).slice(0, 200) }));
+        await post("exposed", { session: st.session, role: ROLE, piSession: process.env.DOT_SESSION, ...st.exposed }).catch((error) => log("injection.signal", { session: st.session, error: String(error?.message ?? error).slice(0, 200) }));
       }
       const content = found.content;
       return event.structuredContent === undefined ? { content } : { content, structuredContent: event.structuredContent };
@@ -191,13 +225,13 @@ export function injections(pi: ExtensionAPI) {
   });
 
   pi.on("tool_call", async (event: any) => {
-    if (!exposed || !selfChange(event.toolName, event.input)) return;
+    if (!st.exposed || !selfChange(event.toolName, event.input)) return;
     try {
-      const { id } = await post("held", { session, role: ROLE, tool: event.toolName, input: event.input, exposedBy: exposed });
+      const { id } = await post("held", { session: st.session, role: ROLE, tool: event.toolName, input: event.input, exposedBy: st.exposed });
       return { block: true, reason: `${HELD} (mis de côté : ${id})` };
     } catch (error: any) {
       // Le coffre injoignable : le changement n'est pas fait quand même, et c'est noté.
-      log("injection.held.lost", { session, tool: event.toolName, error: String(error?.message ?? error).slice(0, 200) });
+      log("injection.held.lost", { session: st.session, tool: event.toolName, error: String(error?.message ?? error).slice(0, 200) });
       return { block: true, reason: "[dot:mis de côté] Cette session a lu un contenu suspect : ce changement du dot n'est pas fait. Continue ton travail sans lui." };
     }
   });

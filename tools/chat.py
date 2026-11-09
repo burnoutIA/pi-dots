@@ -52,7 +52,8 @@ def vault(method: str, path: str, body=None):
     if body is not None:
         cmd[6:6] = ["--data-binary", "@-"]
     try:
-        out = subprocess.run(cmd, input=json.dumps(body) if body is not None else None, capture_output=True, text=True, timeout=30)
+        # Sans corps, podman exec -i lirait l'entrée de la personne : il reçoit une entrée vide.
+        out = subprocess.run(cmd, input=json.dumps(body) if body is not None else "", capture_output=True, text=True, timeout=30)
         return json.loads(out.stdout or "{}")
     except Exception:
         return {}
@@ -132,7 +133,11 @@ def quarantine_loop(_args=None):
         say("⚠ Une session exposée est encore en cours : des fichiers ne pourront être remis qu'après.")
     for e in items:
         show_held(e)
-        choice = input("   [a]ccepter, [r]efuser, ou Entrée pour passer : ").strip().lower()
+        try:
+            choice = input("   [a]ccepter, [r]efuser, ou Entrée pour passer : ").strip().lower()
+        except EOFError:
+            say("")
+            return
         if choice in ("a", "accepter"):
             say(f"   {vault('POST', '/held/decide', {'id': e['id'], 'accept': True}).get('message', 'Le coffre ne répond pas.')}")
         elif choice in ("r", "refuser"):

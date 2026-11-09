@@ -42,7 +42,7 @@ import { AUTONOMY, HOME, INBOX, INBOX_DONE, type Kind, LATE_SKIP_MS, MAX_RUNS, R
 import { eventPrompt, mcpDirectSection, memorySection, planPrompt, todoPrompt } from "./prompts.ts";
 import { checkpoints, runWorker } from "./runs.ts";
 import { registerTools } from "./tools.ts";
-import { injections, prepareRun } from "./injection.ts";
+import { applyAccepted, injections, prepareRun } from "./injection.ts";
 
 // pi --continue reprend la conversation avec le modèle qu'elle avait, pas le défaut des réglages :
 // un DOT_MODEL changé dans le .dot est donc imposé une fois (un /model ultérieur reste respecté).
@@ -103,7 +103,7 @@ export default function (pi: ExtensionAPI) {
     Object.defineProperty(event.systemPromptOptions.sections, "dot_mcp_direct", { enumerable: true, configurable: true, get: () => mcpDirectSection(pi) });
   });
 
-  registerTools(pi);
+  const tools = registerTools(pi);
   injections(pi); // conversation et runs : tout résultat venu du dehors est analysé
   if (WORKER) {
     checkpoints(pi);
@@ -395,6 +395,7 @@ export default function (pi: ExtensionAPI) {
     dueSchedules(at);
     dueWatches(at);
     inbox();
+    void applyAccepted(tools, ctx);
     dueReview(at);
     dueProjectsMigration();
     watchResources();

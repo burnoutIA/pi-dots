@@ -16,6 +16,7 @@ const json = (v) => JSON.parse(JSON.stringify(v ?? {}));
 
 export function createQuarantine(dir) {
   const held = join(dir, "held");
+  const accepted = join(dir, "accepted");
 
   // Une session exposée : on garde quand, laquelle, et ce qui l'a exposée.
   function expose(body) {
@@ -89,12 +90,39 @@ export function createQuarantine(dir) {
     rmSync(join(held, id), { recursive: true, force: true });
   }
 
-  // Ce qui attend depuis plus de `days` jours est jeté.
+  // Un appel d'outil accepté par la personne : il attend que l'extension le fasse elle-même.
+  function accept(id) {
+    const entry = get(id);
+    if (!entry) return null;
+    mkdirSync(accepted, { recursive: true });
+    writeFileSync(join(accepted, `${id}.json`), JSON.stringify({ ...entry, acceptedAt: new Date().toISOString() }, null, 2));
+    remove(id);
+    return entry;
+  }
+  function acceptedList() {
+    try {
+      return readdirSync(accepted)
+        .filter((f) => f.endsWith(".json"))
+        .map((f) => JSON.parse(readFileSync(join(accepted, f), "utf8")))
+        .sort((a, b) => a.acceptedAt.localeCompare(b.acceptedAt));
+    } catch {
+      return [];
+    }
+  }
+  function done(id) {
+    if (!/^[0-9a-f]{8}$/.test(String(id))) return null;
+    const entry = acceptedList().find((e) => e.id === id) ?? null;
+    rmSync(join(accepted, `${id}.json`), { force: true });
+    return entry;
+  }
+
+  // Ce qui attend depuis plus de `days` jours est jeté (une décision à prendre, ou un accord jamais appliqué).
   function expire(days = 7, now = Date.now()) {
     const old = list().filter((e) => now - Date.parse(e.t) > days * 86_400_000);
     for (const e of old) remove(e.id);
+    for (const e of acceptedList()) if (now - Date.parse(e.acceptedAt) > days * 86_400_000) done(e.id);
     return old;
   }
 
-  return { expose, hold, list, get, files, remove, expire };
+  return { expose, hold, list, get, files, remove, expire, accept, accepted: acceptedList, done };
 }

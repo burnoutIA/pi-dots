@@ -67,7 +67,7 @@ const listen = (server) => new Promise((r) => server.listen(0, "127.0.0.1", () =
 
 const startVault = () =>
   spawn(process.execPath, [`${src}/vault/vault.mjs`], {
-    env: { ...process.env, VAULT_CONFIG: CONFIG, VAULT_LOGS: join(dir, "logs"), VAULT_INBOX: INBOX, VAULT_PORT: String(vaultPort), TELEGRAM_OWNER_ID: String(OWNER), VAULT_TELEGRAM_API: `http://127.0.0.1:${telegramPort}`, VAULT_ADMIN_PORT: String(adminPort), DOT_NAME: "test", DOT_FILE: "/home/moi/dots/test/test.dot", VAULT_RELOAD_MS: "100", VAULT_MODEL_GRACE_MS: "100" },
+    env: { ...process.env, VAULT_CONFIG: CONFIG, VAULT_LOGS: join(dir, "logs"), VAULT_INBOX: INBOX, VAULT_PORT: String(vaultPort), TELEGRAM_OWNER_ID: String(OWNER), VAULT_TELEGRAM_API: `http://127.0.0.1:${telegramPort}`, VAULT_ADMIN_PORT: String(adminPort), DOT_NAME: "test", DOT_FILE: "/home/moi/dots/test/test.dot", VAULT_RELOAD_MS: "100", VAULT_MODEL_GRACE_MS: "100", VAULT_RUN_MINUTES: "0.001" },
     stdio: "ignore",
   });
 async function waitVault() {
@@ -410,8 +410,9 @@ test("injections : une session exposée et ce qu'elle voulait changer sont gard�
   assert.ok(held.some((h) => h.id === id));
 });
 
-test("quarantaine : la personne décide depuis sa machine ; un accord part au dot par un message du coffre", async () => {
+test("quarantaine : la personne décide depuis sa machine ; un accord est fait par l'extension quand plus rien n'est exposé", async () => {
   const post = (path, body) => call(`/_vault/${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  await post("exposed", { session: "run-2-0", role: "run", tool: "bash" });
   const a = await (await post("held", { session: "run-2-0", role: "run", tool: "remember", input: { fact: "voulu" } })).json();
   const b = await (await post("held", { session: "run-2-0", role: "run", tool: "schedule", input: { action: "add", prompt: "piège" } })).json();
   const list = await admin("/held");
@@ -419,12 +420,18 @@ test("quarantaine : la personne décide depuis sa machine ; un accord part au do
   const refused = await admin("/held/decide", { method: "POST", body: JSON.stringify({ id: b.id, accept: false }) });
   assert.match(refused.message, /Refusé/);
   const accepted = await admin("/held/decide", { method: "POST", body: JSON.stringify({ id: a.id, accept: true }) });
-  assert.match(accepted.message, /le dot va le faire/);
+  assert.match(accepted.message, /dès qu'aucune session n'est exposée/);
   const left = (await admin("/held")).held.map((e) => e.id);
   assert.ok(!left.includes(a.id) && !left.includes(b.id));
-  const name = readdirSync(INBOX).find((f) => f.includes(`accepte-${a.id}`));
-  assert.ok(name, "le message d'accord est dans la boîte du dot");
-  assert.match(readFileSync(join(INBOX, name), "utf8"), /remember/);
+  const pending = async () => (await (await call("/_vault/accepted")).json()).accepted.map((e) => e.id);
+  assert.deepEqual(await pending(), [], "rien tant qu'une session est exposée");
+  await post("ended", { session: "run-1-0" });
+  await post("ended", { session: "run-2-0" });
+  await new Promise((r) => setTimeout(r, 150));
+  assert.deepEqual(await pending(), [a.id], "l'accord, à faire par l'extension");
+  assert.equal((await post("accepted/done", { id: a.id, ok: true, result: "Remembered." })).status, 200);
+  assert.deepEqual(await pending(), []);
+  assert.equal((await post("accepted/done", { id: a.id, ok: true })).status, 404);
   // La décision ne passe que par la porte d'administration, que le dot ne joint pas.
   assert.equal((await call("/_vault/held/decide", { method: "POST", body: JSON.stringify({ id: a.id, accept: true }) })).status, 404);
 });

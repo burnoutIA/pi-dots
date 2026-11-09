@@ -70,6 +70,7 @@ export const PROBLEM_TYPES: Record<string, string> = {
   "injection.signal": "coffre non prévenu d'une exposition",
   "injection.reverted": "changements retirés (session exposée)",
   "injection.guard": "gardien du coffre en erreur",
+  "injection.apply.failed": "changement accepté qui a échoué",
 };
 export function problems(): string {
   const since = Date.now() - 24 * 3600_000;

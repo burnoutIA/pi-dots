@@ -34,10 +34,14 @@ export function alreadySent(text: string): boolean {
   return seen;
 }
 
-export function registerTools(pi: ExtensionAPI) {
+export function registerTools(pi: ExtensionAPI): Map<string, any> {
   // Les outils du dot sont déclarés selon ses choix (loadout.json) ; ses outils de base, toujours.
   const loadout = readLoadout(MEMORY);
-  const reg = (def: any) => pi.registerTool(exposureOf(loadout, def.name) === "deferred" && !PROTECTED.has(def.name) ? { ...def, exposure: "deferred" } : def);
+  const tools = new Map<string, any>(); // pour refaire un changement accepté par la personne
+  const reg = (def: any) => {
+    tools.set(def.name, def);
+    pi.registerTool(exposureOf(loadout, def.name) === "deferred" && !PROTECTED.has(def.name) ? { ...def, exposure: "deferred" } : def);
+  };
 
   reg({
     name: "notify",
@@ -505,4 +509,5 @@ export function registerTools(pi: ExtensionAPI) {
       }
     },
   });
+  return tools;
 }

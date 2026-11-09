@@ -56,15 +56,18 @@ export function createGuard({ root, qdir, runMinutes = () => 30, log = () => {},
   let records = {};
   // Origines : clé (inbox:<fichier>, event:<id>, todo:<id>, objective:<id>) → { hash, tainted, t, gone }.
   const originsFile = join(qdir, "origins.json");
-  let origins = readJson(originsFile) ?? { items: {}, trusted: [], poisoned: [] };
+  let origins = readJson(originsFile) ?? { items: {}, trusted: {}, poisoned: [] };
+  if (Array.isArray(origins.trusted)) origins.trusted = {}; // ancien format : des noms sans contenu
   const saveOrigins = () => {
     mkdirSync(qdir, { recursive: true });
     writeFileSync(originsFile, JSON.stringify(origins));
   };
 
   // Ce qui, sur le disque, oriente les sessions suivantes.
+  let events = new Map();
   function sources() {
     const out = new Map();
+    events = new Map();
     try {
       for (const name of readdirSync(join(root, "state", "inbox"))) {
         if (name.startsWith(".")) continue;
@@ -74,12 +77,29 @@ export function createGuard({ root, qdir, runMinutes = () => 30, log = () => {},
         } catch {}
       }
     } catch {}
-    for (const e of readJson(join(root, "state", "memory", "state.json"))?.events ?? []) out.set(`event:${e.id}`, sha(JSON.stringify([e.text, e.source])));
+    for (const e of readJson(join(root, "state", "memory", "state.json"))?.events ?? []) {
+      out.set(`event:${e.id}`, sha(JSON.stringify([e.text, e.source])));
+      events.set(`event:${e.id}`, e);
+    }
     const plan = readJson(join(root, "state", "memory", "plan.json"));
     for (const t of plan?.todos ?? []) out.set(`todo:${t.id}`, sha(String(t.text ?? "")));
     for (const o of plan?.objectives ?? []) out.set(`objective:${o.id}`, sha(JSON.stringify([o.title, o.detail, o.next, o.blocker])));
     return out;
   }
+  // Un message que le coffre dépose dans la boîte n'est jamais pris pour celui d'une session exposée :
+  // le fichier tant qu'il a exactement le contenu écrit par le coffre, et l'événement que le dot en tire
+  // tant qu'il a exactement la forme que lui donne l'extension (rien d'ajouté avant ni après).
+  function fromVault(key, hash) {
+    const v = origins.trusted[key];
+    if (v) return v.hash === hash;
+    const e = events.get(key);
+    const src = e && typeof e.source === "string" ? origins.trusted[e.source] : null;
+    if (!src || typeof e.text !== "string") return false;
+    const tail = `« ${e.source.slice("inbox:".length)} » dans la boîte :\n${src.text}`;
+    if (!e.text.endsWith(tail)) return false;
+    return /^\[dot:boîte\] [^\n]*\nLe coffre t'a laissé $/.test(e.text.slice(0, -tail.length));
+  }
+
   function track() {
     const active = open().length > 0;
     const t = now();
@@ -87,7 +107,7 @@ export function createGuard({ root, qdir, runMinutes = () => 30, log = () => {},
     const current = sources();
     for (const [key, hash] of current) {
       const prev = origins.items[key];
-      const trusted = origins.trusted.includes(key);
+      const trusted = fromVault(key, hash);
       if (!prev) {
         origins.items[key] = { hash, tainted: active && !trusted, t };
         changed = true;
@@ -277,9 +297,11 @@ export function createGuard({ root, qdir, runMinutes = () => 30, log = () => {},
       origins.items[key] = { ...(origins.items[key] ?? { hash: "", t: now() }), tainted: true };
       saveOrigins();
     },
-    // Un fichier que le coffre dépose lui-même dans la boîte : jamais marqué.
-    trust(key) {
-      origins.trusted = [...origins.trusted.slice(-200), key];
+    // Un fichier que le coffre dépose lui-même dans la boîte, avec son contenu : jamais marqué.
+    trust(key, text) {
+      const keys = Object.keys(origins.trusted);
+      for (const k of keys.slice(0, Math.max(0, keys.length - 199))) delete origins.trusted[k];
+      origins.trusted[key] = { hash: sha(text), text };
       saveOrigins();
     },
     // Les sessions pi exposées, abandonnées pour la suite.
