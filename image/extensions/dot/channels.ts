@@ -14,7 +14,7 @@ import { type ChannelCommand, HOME, LIVE_FILE, logEvents, shared, since } from "
 export const AGENT_DIR = process.env.PI_CODING_AGENT_DIR ?? join(HOME, "agent");
 export const MANAGED_EXTENSIONS = new Set(["dot", "dot-telegram", "dot-local", "ctx-optimizer"]);
 // Commandes internes, jamais proposées à la personne.
-export const INTERNAL_COMMANDS = new Set(["telegram-new", "local-new", "dot-status", "dot-pause", "dot-resume", "dot-reload", "goal", "ctx", "llama", "mcp"]);
+export const INTERNAL_COMMANDS = new Set(["telegram-new", "local-new", "dot-new", "dot-status", "dot-pause", "dot-resume", "dot-reload", "goal", "ctx", "llama", "mcp"]);
 export const LIVRABLES = join(HOME, "livrables");
 
 // Empreinte des skills et des extensions du dot (fichiers et dates de modification).

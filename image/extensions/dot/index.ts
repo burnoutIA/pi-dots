@@ -473,4 +473,31 @@ export default function (pi: ExtensionAPI) {
     },
   });
   shared.channelCommands = () => channelCommands(pi);
+
+  // Un texte en « /mot » venu d'un client RPC est une commande, comme sur Telegram et le chat local :
+  // jamais remis au modèle. Les commandes de pi (extensions, skills) suivent leur chemin.
+  pi.registerCommand("dot-new", {
+    description: "Nouvelle conversation (demandée par un client RPC)",
+    handler: async (_args, context: any) => {
+      await context.waitForIdle();
+      await context.newSession();
+    },
+  });
+  pi.on("input", async (event: any, context: any) => {
+    if (event.source !== "rpc") return { action: "continue" };
+    const m = /^\/([\w-]+)(?:\s+([\s\S]*))?$/.exec(String(event.text ?? "").trim());
+    if (!m) return { action: "continue" };
+    const [, name, args = ""] = m;
+    if (pi.getCommands().some((c: any) => c.name === name)) return { action: "continue" };
+    const say = (text: string) => context?.ui?.notify?.(text, "info");
+    if (name.toLowerCase() === "new") {
+      void pi.sendUserMessage("/dot-new", { expandPromptTemplates: true });
+      return { action: "handled" };
+    }
+    const command = channelCommands(pi).find((c) => c.name === name.toLowerCase());
+    if (command?.run) say((await command.run(args.trim())).text);
+    else if (command?.pi) void pi.sendUserMessage(`/${command.pi} ${args}`.trim(), { expandPromptTemplates: true, deliverAs: "followUp" });
+    else say(`Commande inconnue : /${name}. /aide pour la liste.`);
+    return { action: "handled" };
+  });
 }

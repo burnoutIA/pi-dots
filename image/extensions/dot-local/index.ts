@@ -69,6 +69,8 @@ export default function (pi: ExtensionAPI) {
   // Les commandes viennent du même registre que Telegram : celles du dot, et celles des skills et
   // extensions qu'il s'est écrits (mis à jour quand il en crée).
   async function handle(id: string, msg: any) {
+    // Un texte en « /mot » est une commande, comme sur Telegram : jamais remis au modèle.
+    if (!msg.command && /^\/[\w-]+(\s|$)/.test(String(msg.text ?? "").trim())) msg = { command: String(msg.text).trim() };
     const [, name = "", args = ""] = /^\/?([\w-]+)\s*([\s\S]*)$/.exec(String(msg.command ?? "").trim()) ?? [];
     if (msg.command) {
       if (name === "new") return pi.sendUserMessage(`/${NEW_COMMAND} ${id}`, { expandPromptTemplates: true });
