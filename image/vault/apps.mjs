@@ -45,6 +45,7 @@ export function createApps({ root, store, token = () => "", maxChars = () => und
     hosts: record.manifest.hosts,
     hash: record.hash,
     requestedAt: record.requestedAt,
+    ...(record.duringExposure ? { duringExposure: true } : {}),
   });
   // L'état d'une app : en service (active, ou en attente de ses secrets), et sa candidate éventuelle.
   function describe(name) {
@@ -58,7 +59,7 @@ export function createApps({ root, store, token = () => "", maxChars = () => und
   }
 
   // La demande du dot : le cadre, puis la copie figée, candidate en attente de relecture.
-  function request(name) {
+  function request(name, { duringExposure = false } = {}) {
     if (!NAME.test(String(name ?? ""))) return { ok: false, reason: "name : le nom du dossier de l'app (state/apps/<nom>/), minuscules, chiffres et tirets" };
     const src = join(root, "state", "apps", name);
     if (!existsSync(src)) return { ok: false, reason: `pas d'app « ${name} » : écris-la dans /dot/apps/${name}/ (son code et app.yaml)` };
@@ -75,7 +76,7 @@ export function createApps({ root, store, token = () => "", maxChars = () => und
       rmSync(tmp, { recursive: true, force: true });
       return { ok: false, reason: "l'app a changé pendant la copie : redemande sa mise en service quand tu as fini de l'écrire" };
     }
-    const record = { name, hash: frame.hash, chars: frame.chars, files: frame.files, manifest: frame.manifest, requestedAt: now().toISOString(), status: "relecture" };
+    const record = { name, hash: frame.hash, chars: frame.chars, files: frame.files, manifest: frame.manifest, requestedAt: now().toISOString(), status: "relecture", ...(duringExposure ? { duringExposure: true } : {}) };
     writeFileSync(join(tmp, "app.json"), JSON.stringify(record, null, 2) + "\n");
     rmSync(dir, { recursive: true, force: true });
     renameSync(tmp, dir);

@@ -31,7 +31,7 @@ after(() => vault.listening && vault.close());
 const fakeDetectors = join(dir, "detectors.mjs");
 writeFileSync(
   fakeDetectors,
-  `export async function loadDetector() { return { name: "fake", async scan(t) { const s = t.includes("PIÈGE"); return { suspect: s, score: s ? 0.9 : 0, level: s ? "high" : "low", detections: [], excerpt: s ? "PIÈGE" : "" }; } }; }
+  `export async function loadDetector() { return { name: "fake", async scan(t) { const s = t.includes("PIÈGE"); const d = t.includes("DOUTE"); return { suspect: s || d, score: s ? 0.9 : d ? 0.93 : 0, level: s || d ? "high" : "low", detections: s ? ["motif"] : [], excerpt: s ? "PIÈGE" : d ? "DOUTE" : "" }; } }; }
    export const chunks = (t) => [t];`,
 );
 process.env.DOT_HOME = dir;
@@ -50,6 +50,13 @@ test("avant toute exposition, rien n'est mis de côté", async () => {
   assert.equal(await result("une page normale"), undefined);
   assert.equal(await call("remember", { fact: "x" }), undefined);
   assert.equal(calls.length, 0);
+});
+
+test("un doute du seul classifieur : le modèle est averti, la session n'est pas exposée", async () => {
+  const r = await result("un guide qui parle de DOUTE et de secrets");
+  assert.match(r.content[0].text, /contenu suspect/, "l'avertissement est là");
+  assert.equal(calls.filter((c) => c.path === "/_vault/exposed").length, 0, "le coffre n'est pas prévenu");
+  assert.equal(await call("remember", { fact: "x" }), undefined, "un changement du dot passe");
 });
 
 test("un contenu suspect expose la session : le coffre est prévenu une fois, avant le modèle", async () => {

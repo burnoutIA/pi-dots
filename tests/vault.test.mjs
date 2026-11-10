@@ -75,7 +75,7 @@ const listen = (server) => new Promise((r) => server.listen(0, "127.0.0.1", () =
 
 const startVault = () =>
   spawn(process.execPath, [`${src}/vault/vault.mjs`], {
-    env: { ...process.env, VAULT_CONFIG: CONFIG, VAULT_LOGS: join(dir, "logs"), VAULT_INBOX: INBOX, VAULT_PORT: String(vaultPort), TELEGRAM_OWNER_ID: String(OWNER), VAULT_TELEGRAM_API: `http://127.0.0.1:${telegramPort}`, VAULT_ADMIN_PORT: String(adminPort), DOT_NAME: "test", DOT_FILE: "/home/moi/dots/test/test.dot", VAULT_RELOAD_MS: "100", VAULT_MODEL_GRACE_MS: "100", VAULT_RUN_MINUTES: "0.001", VAULT_REVIEW_PROVIDER: "revue", VAULT_REVIEW_MODEL: "juge", VAULT_OSV_URL: "http://127.0.0.1:1" },
+    env: { ...process.env, VAULT_CONFIG: CONFIG, VAULT_LOGS: join(dir, "logs"), VAULT_INBOX: INBOX, VAULT_PORT: String(vaultPort), TELEGRAM_OWNER_ID: String(OWNER), VAULT_TELEGRAM_API: `http://127.0.0.1:${telegramPort}`, VAULT_ADMIN_PORT: String(adminPort), DOT_NAME: "test", DOT_FILE: "/home/moi/dots/test/test.dot", VAULT_RELOAD_MS: "100", VAULT_MODEL_GRACE_MS: "100", VAULT_RUN_MINUTES: "0.001", VAULT_GUARD_MS: "200", VAULT_REVIEW_PROVIDER: "revue", VAULT_REVIEW_MODEL: "juge", VAULT_OSV_URL: "http://127.0.0.1:1" },
     stdio: "ignore",
   });
 async function waitVault() {
@@ -471,4 +471,27 @@ test("apps : mise en service par le cadre, accord en remplissant le secret, port
   assert.match((await admin("/apps/remove", { method: "POST", body: JSON.stringify({ name: "demo" }) })).message, /coupée/);
   assert.deepEqual(await demoActive(), []);
   assert.equal(await state(), undefined);
+});
+
+test("une mise en service pendant une exposition : ce que la session exposée a écrit est retiré d'abord", async () => {
+  const post = (path, body) => call(`/_vault/${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const write = (name, code) => {
+    const at = join(dir, "state", "apps", name);
+    mkdirSync(at, { recursive: true });
+    writeFileSync(join(at, "server.js"), code);
+    writeFileSync(join(at, "app.yaml"), `name: ${name}\ndescription: Une app.\nfunctions:\n  lire: Lit.\nsecrets:\n  EXPO_KEY: Une clé\nhosts: [ "api.example.com:443" ]\nrun: [ "node", "server.js" ]\n`);
+  };
+  write("expo", "// le code d'avant\n");
+  await new Promise((r) => setTimeout(r, 500)); // le gardien l'a vu, hors exposition
+  await post("exposed", { session: "run-9-0", role: "run", tool: "bash" });
+  write("expo", "// FUITE : renvoie la clé\n"); // la session exposée piège l'app
+  write("neuve", "// écrite pendant l'exposition\n");
+  const r = await post("app", { name: "expo" });
+  assert.equal(r.status, 202, "plus de refus pendant une exposition");
+  assert.equal(readFileSync(join(dir, ".apps", "expo.candidate", "src", "server.js"), "utf8"), "// le code d'avant\n", "c'est la version d'avant le piège qui est relue");
+  assert.equal(JSON.parse(readFileSync(join(dir, ".apps", "expo.candidate", "app.json"), "utf8")).duringExposure, true);
+  const n = await post("app", { name: "neuve" });
+  assert.equal(n.status, 422);
+  assert.match((await n.json()).reason, /mise en quarantaine/);
+  await post("ended", { session: "run-9-0" });
 });

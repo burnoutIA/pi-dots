@@ -19,7 +19,7 @@ const fake = {
   name: "fake",
   async scan(text: string) {
     const suspect = text.includes("PIÈGE");
-    return { suspect, score: suspect ? 0.9 : 0.1, level: suspect ? "high" : "low", detections: [], excerpt: suspect ? "PIÈGE" : "" };
+    return { suspect, score: suspect ? 0.9 : 0.1, level: suspect ? "high" : "low", detections: suspect ? ["motif"] : [], excerpt: suspect ? "PIÈGE" : "" };
   },
 };
 const text = (t: string) => [{ type: "text", text: t }];

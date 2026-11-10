@@ -131,7 +131,8 @@ def describe(e) -> str:
     if t == "mail.read":
         return f"✉ coffre : mails lus ({e.get('action')} {e.get('folder', '')}, {e.get('count')}) sur {e.get('host')}"
     if t == "injection.suspect":
-        return f"⚠ CONTENU SUSPECT ({e.get('level')}, {e.get('score')}) dans {e.get('tool')} : « {short(e.get('excerpt'), 100)} » · {short(e.get('source'), 80)}"
+        what = "CONTENU SUSPECT" if e.get("exposes", True) else "contenu peut-être suspect (averti, session non exposée)"
+        return f"⚠ {what} ({e.get('level')}, {e.get('score')}) dans {e.get('tool')} : « {short(e.get('excerpt'), 100)} » · {short(e.get('source'), 80)}"
     if t == "injection.exposed":
         return f"⚠ session exposée ({e.get('by')}, {e.get('session')}) : ses changements du dot seront mis de côté"
     if t == "injection.held":

@@ -150,6 +150,7 @@ async function appNotice(app, verdict) {
   const usage = (n) => verdict.secrets.find((s) => s.nom === n)?.usage;
   await notify(
     `🧩 Le dot veut mettre en service l'app « ${app.name} » : ${app.description}\n` +
+      (app.duringExposure ? `⚠ Demandée pendant une session qui avait lu un contenu suspect : regarde bien ce qu'elle fait avant de remplir ses secrets.\n` : "") +
       `Fonctions : ${Object.entries(app.functions).map(([f, d]) => `${f} (${d})`).join(" ; ")}\n` +
       `Serveurs : ${app.hosts.join(", ") || "aucun"}\n` +
       `Avis du relecteur (favorable) : ${verdict.resume}\n` +
@@ -220,7 +221,7 @@ async function runReview(name, hash) {
     await appNotice(result, verdict);
     tellDot(`app-${name}-${hash.slice(0, 8)}`, `La relecture de ton app « ${name} » est favorable. Elle démarrera quand la personne aura rempli ses secrets (${result.missing.join(", ")}) ; elle est prévenue. Mets le travail qui en dépend en attente.`);
   } else {
-    if (result.replaced) await notify(`🧩 Le dot a modifié l'app « ${name} ». Avis du relecteur (favorable) : ${verdict.resume}\nLa nouvelle version est en service. Pour couper l'app : ./dot ${DOT_NAME ? `@${DOT_NAME} ` : ""}apps couper ${name}`);
+    if (result.replaced) await notify(`🧩 Le dot a modifié l'app « ${name} ».${result.duringExposure ? " ⚠ Demandé pendant une session qui avait lu un contenu suspect." : ""} Avis du relecteur (favorable) : ${verdict.resume}\nLa nouvelle version est en service. Pour couper l'app : ./dot ${DOT_NAME ? `@${DOT_NAME} ` : ""}apps couper ${name}`);
     tellDot(`app-${name}-${hash.slice(0, 8)}`, `La relecture de ton app « ${name} » est favorable, et ses secrets sont remplis : elle démarre, ses fonctions arrivent dans quelques secondes.`);
   }
 }
@@ -797,16 +798,26 @@ async function control(req, res, path) {
     } catch {
       return reply(res, 400, 'corps JSON attendu : {"name": "<nom du dossier dans /dot/apps>"}');
     }
-    // Une session exposée ne met pas d'app en service (même par une commande) : le coffre ne sait pas
-    // laquelle demande, il attend que plus aucune ne le soit.
-    if (guard.open().length) return reply(res, 409, { ok: false, reason: "une session qui a lu un contenu suspect est en cours : la mise en service attend qu'elle soit finie. Redemande plus tard." });
-    const result = apps.request(String(body.name ?? ""));
+    // Pendant une exposition, le gardien passe d'abord : ce qu'une session exposée a écrit dans les apps
+    // est retiré (mis en quarantaine), et c'est ce qui reste qui est copié. Le relecteur et l'accord de la
+    // personne restent deux barrières ; elle est prévenue que la demande est venue pendant une exposition.
+    const during = guard.open().length > 0;
+    if (during) {
+      try {
+        guard.check();
+      } catch (error) {
+        log("injection.guard", { error: error.message });
+        return reply(res, 503, { ok: false, reason: "le gardien du coffre n'a pas pu vérifier les apps : redemande dans un moment" });
+      }
+    }
+    const result = apps.request(String(body.name ?? ""), { duringExposure: during });
     if (!result.ok) {
+      if (during && /^pas d'app|^app\.yaml illisible : absent/.test(result.reason)) result.reason += " (écrite pendant une session qui avait lu un contenu suspect, elle a été mise en quarantaine : la personne décide avec ./dot quarantaine)";
       log("app.refused", { app: body.name, reason: result.reason });
       return reply(res, 422, { ok: false, reason: result.reason });
     }
     if (result.unchanged) return reply(res, 200, { ...result, message: "Rien n'a changé depuis la version en service." });
-    log("app.requested", { app: result.name, hash: result.candidateHash.slice(0, 12) });
+    log("app.requested", { app: result.name, hash: result.candidateHash.slice(0, 12), duringExposure: during || undefined });
     void queueReview(result.name, result.candidateHash);
     return reply(res, 202, {
       ok: true,

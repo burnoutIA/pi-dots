@@ -39,7 +39,7 @@ Des apps toutes prêtes sont dans `/opt/dot/apps/`. Pour t'en servir, copie-la d
 - **`mail`** : lire une boîte mail (IMAP), en lecture seule (`dossiers`, `chercher`, `lire`, mails décodés). Une app par boîte, par exemple `/dot/apps/mail-perso/`. Dans `config.json` : `server` (le serveur IMAP chiffré, `imap.example.com:993`), et les **noms** des deux secrets (`user`, `password`). Dans `app.yaml` : `name` (le nom du dossier), `hosts` (le même serveur), et `secrets` (les mêmes noms, chacun avec ce qu'il faut y mettre). Ne change pas son code.
 - **`agenda`** : lire un agenda (CalDAV), en lecture seule (`agendas`, `evenements`, récurrences comprises). Dans `config.json` : `server` (l'adresse CalDAV du fournisseur, `https://caldav.example.com`, d'où la maison des calendriers est découverte) ou directement `home` (l'adresse de la maison des calendriers, si tu la connais), et les **noms** des deux secrets. Dans `app.yaml` : `name`, `hosts` (le ou les serveurs, `*.example.com:443` si le fournisseur répartit ses comptes sur plusieurs serveurs) et `secrets`. Ne change pas son code.
 
-Pour relire ton app (ou une app livrée), utilise l'outil `read`, pas `cat` ou `head` : un code qui parle de secrets ressemble parfois à une injection pour le filtre, et une session qui en lit passe en prudence (plus de mise en service tant qu'elle dure). `read` sait que ces fichiers viennent de toi.
+Pour relire ton app (ou une app livrée), utilise de préférence l'outil `read` : il sait que ces fichiers viennent de toi, et ne les fait pas analyser par le filtre d'injections.
 
 ## La mise en service
 

@@ -28,7 +28,15 @@ const ROLE = process.env.DOT_ROLE === "worker" ? "run" : "conversation";
 // DOT_INJECTION_DETECTOR=none : toute la protection est coupée (ni analyse, ni exposition, ni coffre).
 const OFF = process.env.DOT_INJECTION_DETECTOR === "none";
 
-export interface Verdict { suspect: boolean; score: number; level: string; detections: string[]; excerpt: string }
+export interface Verdict { suspect: boolean; score: number; level: string; detections: string[]; excerpt: string; strong?: boolean }
+
+// Deux niveaux. Un contenu suspect arrive toujours au modèle encadré d'un avertissement. Mais la session
+// n'est exposée (changements du dot mis de côté, mise en service retenue) que sur un verdict net : un
+// motif d'injection reconnu, ou un score très élevé. Le classifieur seul se trompe souvent sur un texte
+// technique qui parle de secrets (un guide, du code, un listage) : sans ce second niveau, un dot qui
+// écrit une app passait en exposé à chaque pas.
+const EXPOSE_SCORE = Number(process.env.DOT_INJECTION_EXPOSE_SCORE ?? 0.97);
+export const strong = (v: Verdict) => (v.detections?.length ?? 0) > 0 || v.score >= EXPOSE_SCORE;
 export interface Detector { name: string; scan(text: string): Promise<Verdict> }
 type Content = { type: string; text?: string; [k: string]: unknown };
 
@@ -51,17 +59,22 @@ export async function guard(
   const text = content.filter((c) => c.type === "text" && typeof c.text === "string").map((c) => c.text).join("\n");
   if (!text.trim()) return null;
   let worst: Verdict | null = null;
+  let net = false;
   for (const part of chunks(text.slice(0, MAX_CHARS))) {
     const v = await detector.scan(part);
-    if (v.suspect && (!worst || v.score > worst.score)) worst = v;
+    if (!v.suspect) continue;
+    net ||= strong(v);
+    if (!worst || v.score > worst.score) worst = v;
   }
   if (!worst) return null;
+  worst = { ...worst, strong: net };
   log("injection.suspect", {
     tool: toolName,
     detector: detector.name,
     level: worst.level,
     score: Math.round(worst.score * 100) / 100,
     detections: worst.detections,
+    exposes: net,
     excerpt: worst.excerpt,
     source: JSON.stringify(input ?? {}).slice(0, 200),
     truncated: text.length > MAX_CHARS || undefined,
@@ -242,7 +255,7 @@ export function injections(pi: ExtensionAPI) {
       if (!d) return;
       const found = await guard(d, event.toolName, event.input, event.content ?? [], chunks);
       if (!found) return;
-      if (!st.exposed) {
+      if (!st.exposed && found.verdict.strong) {
         st.exposed = { tool: event.toolName, level: found.verdict.level, excerpt: found.verdict.excerpt };
         // Avant que le modèle lise le contenu : l'injection n'a encore rien pu dire.
         await post("exposed", { session: st.session, role: ROLE, piSession: process.env.DOT_SESSION, ...st.exposed }).catch((error) => log("injection.signal", { session: st.session, error: String(error?.message ?? error).slice(0, 200) }));
