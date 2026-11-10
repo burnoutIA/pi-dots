@@ -27,6 +27,9 @@ travail/
 name: travail
 description: Mon assistant de travail. Brief du matin, suivi de mes projets.
 onclic: chat          # double-clic : le dot est lancé, puis chat (la conversation) ou none
+prompt: |             # facultatif : qui il est, son ton, ses règles (ajouté à son prompt système)
+  Tu es mon assistant de travail : bref, direct, tu tutoies.
+  Règle : jamais de jargon sans l'expliquer.
 ---
 # Réglages : le dot les reçoit comme variables d'environnement. Aucun secret ici.
 env:
@@ -48,7 +51,8 @@ vault:
   allow: []
 ```
 
-- **Le dot ne voit jamais ce fichier.** Au démarrage, l'application en extrait seulement `env` et `model` pour lui. Seul le coffre lit le nœud `vault`, et il y ajoute les secrets que tu lui donnes **en gardant tes commentaires**.
+- **`prompt`** : ce que tu veux lui dire de lui-même (son rôle, sa personnalité, ses règles), aussi long qu'il le faut. Il est ajouté à son prompt système, après les règles de fonctionnement d'un dot. Écris-le après `prompt: |`, chaque ligne indentée de deux espaces : tout y passe alors, deux-points, guillemets et lignes `---` compris. `description`, elle, reste une phrase pour toi (elle n'est pas donnée au modèle).
+- **Le dot ne voit jamais ce fichier.** Au démarrage, l'application en extrait seulement `env`, `model` et `prompt` pour lui. Seul le coffre lit le nœud `vault`, et il y ajoute les secrets que tu lui donnes **en gardant tes commentaires**.
 - **Le modèle passe par le coffre** : le dot ne reçoit ni l'adresse du serveur ni la clé. Il appelle `http://dot-vault:8080/model/<provider>/…`, et le coffre envoie l'appel au serveur de `baseUrl` en y ajoutant la clé. L'ancienne forme (`baseUrl: http://dot-vault:8080/http/<serveur>/…`) marche toujours.
 - **Garde-fou** : `./dot start` refuse un réglage de `env` qui ressemble à un secret (`…_API_KEY`, `…TOKEN`…), ainsi qu'une clé en clair dans `model`.
 - **Les modèles** : au démarrage, le dot demande à chaque provider compatible OpenAI la liste de ses modèles (`GET <baseUrl>/models`, par le coffre) et ajoute ceux qui ne sont pas déclarés. Le modèle par défaut reste `DOT_MODEL` ; les autres se choisissent ensuite (`/model`, ou le menu de l'application). Un modèle déclaré dans `models` garde son réglage. `discover: false` sur un provider garde sa liste telle quelle (utile chez un fournisseur qui liste des centaines de modèles).

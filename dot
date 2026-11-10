@@ -344,6 +344,7 @@ DESKTOP
       -v "$DIR/skills:/dot/agent/skills"
       -v "$DIR/extensions:/dot/agent/extensions"
       -v "$RUN/models.json:/opt/dot/config/models.json:ro"
+      -v "$RUN/prompt.md:/opt/dot/config/prompt.md:ro"
       --shm-size 1g
     )
     # podman sans root : les fichiers restent à l'utilisateur de la machine.

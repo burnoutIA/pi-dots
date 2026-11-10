@@ -116,3 +116,22 @@ test("onclic : présent dans un nouveau fichier, transmis à la machine (chat pa
   lib.extract(g, join(dir, "run-sans"));
   assert.equal(JSON.parse(readFileSync(join(dir, "run-sans", "meta.json"), "utf8")).onclic, "chat");
 });
+
+test("prompt : un long texte dans l'en-tête, extrait pour le dot ; une ligne « --- » de trop est expliquée", () => {
+  const long = sample.replace("description: Mon assistant de travail.\n", `description: Sophie.
+prompt: |
+  Tu es Sophie : chaleureuse, "posée".
+  ---
+  Règle : jamais de « mais ».
+`);
+  const f = join(dir, "prompt.dot");
+  writeFileSync(f, long);
+  const out = join(dir, "prompt-out");
+  cli("extract", f, out);
+  assert.equal(readFileSync(join(out, "prompt.md"), "utf8"), 'Tu es Sophie : chaleureuse, "posée".\n---\nRègle : jamais de « mais ».\n');
+  cli("extract", join(dir, "neuf.dot"), out);
+  assert.equal(readFileSync(join(out, "prompt.md"), "utf8"), "", "sans prompt, un fichier vide");
+  const collé = sample.replace("description: Mon assistant de travail.\n", "description: Sophie.\nTa personnalité\n---\nRègles\n");
+  assert.throws(() => lib.parse(collé), /en a 3 : une ligne « --- » de trop.*prompt: \|/);
+  assert.throws(() => lib.parse(sample.replace("description: Mon assistant de travail.", "description: Sophie\nTa personnalité\nChaleureuse")), /prompt: \|/);
+});

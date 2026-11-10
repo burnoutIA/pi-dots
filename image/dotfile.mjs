@@ -4,6 +4,8 @@
 //   name: travail
 //   description: Ce que fait ce dot, en une ou deux phrases.
 //   onclic: chat      (double-clic : le dot est lancé, puis chat = la conversation ; none = rien de plus)
+//   prompt: |         (facultatif : qui est le dot, son ton, ses règles ; ajouté à son prompt système)
+//     Tu es …         (un bloc indenté : tout y passe, deux-points, guillemets, lignes « --- »)
 //   ---
 //   env:     ses réglages (variables d'environnement du dot)
 //   model:   ses providers pour pi (l'ancien models.json)
@@ -32,9 +34,12 @@ const SECRET_LIKE = /(API_KEY|TOKEN(?!S)|SECRET|PASSWORD)/;
 
 export function parse(text) {
   const docs = YAML.parseAllDocuments(text);
+  // Le piège d'un long texte collé dans l'en-tête : ses lignes « --- » coupent le fichier en morceaux.
+  if (docs.length > 2) throw new Error(`un fichier .dot a deux parties, celui-ci en a ${docs.length} : une ligne « --- » de trop (souvent dans un long texte collé). Un long texte va dans prompt: |, chaque ligne indentée de deux espaces`);
   if (docs.length !== 2) throw new Error("un fichier .dot a deux parties : l'en-tête (name, description) puis env, model, vault");
-  for (const d of docs) if (d.errors.length) throw new Error(`YAML invalide : ${d.errors[0].message}`);
+  for (const d of docs) if (d.errors.length) throw new Error(`YAML invalide : ${d.errors[0].message.split("\n")[0]}${d === docs[0] ? " (un long texte va dans prompt: |, chaque ligne indentée de deux espaces ; une description qui contient « : » se met entre guillemets)" : ""}`);
   const meta = docs[0].toJS() ?? {};
+  if (meta.prompt != null && typeof meta.prompt !== "string") throw new Error("prompt : un texte attendu (prompt: |, puis le texte, chaque ligne indentée de deux espaces)");
   if (!NAME.test(String(meta.name ?? ""))) throw new Error(`name invalide : « ${meta.name} » (minuscules, chiffres et tirets)`);
   return { meta, body: docs[1] };
 }
@@ -129,12 +134,16 @@ export function extract(file, dir) {
   writeFileSync(join(dir, "env"), lines.join("\n") + "\n");
   writeFileSync(join(dir, "models.json"), JSON.stringify(dotModels(data.model ?? { providers: {} }), null, 2) + "\n");
   writeFileSync(join(dir, "meta.json"), JSON.stringify({ name: meta.name, description: meta.description ?? "", onclic: meta.onclic ?? "chat" }) + "\n");
+  // Ce que la personne a écrit pour le dot (son rôle, son ton) : ajouté à son prompt système.
+  writeFileSync(join(dir, "prompt.md"), meta.prompt ? `${meta.prompt.trim()}\n` : "");
 }
 
 const TEMPLATE = (name, description) => `---
 name: ${name}
 description: ${description || "Ce que fait ce dot, en une ou deux phrases."}
 onclic: chat      # double-clic sur ce fichier : le dot est lancé, puis chat (la conversation) ou none
+# prompt: |       # facultatif : qui est le dot, son ton, ses règles (ajouté à son prompt système)
+#   Tu es …       # chaque ligne indentée de deux espaces ; tout y passe, même « : » et « --- »
 ---
 # Réglages du dot : il les reçoit comme variables d'environnement. Aucun secret ici (voir vault).
 env:

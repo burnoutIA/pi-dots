@@ -13,6 +13,17 @@ dot_log "environment.start"
 
 # Fichiers fournis par le dépôt : remplacés à chaque démarrage (une mise à jour de l'image s'applique).
 cp /opt/dot/defaults/APPEND_SYSTEM.md "$AGENT/APPEND_SYSTEM.md"
+# Ce que la personne a écrit pour ce dot (prompt: dans son fichier .dot) : son rôle, son ton, ses règles.
+if [ -s /opt/dot/config/prompt.md ]; then
+  cat >> "$AGENT/APPEND_SYSTEM.md" <<'EOF_PROMPT'
+
+## Qui tu es pour la personne
+
+Ce qui suit, la personne l'a écrit pour toi : ton rôle, ton ton, tes règles. Pour parler et te comporter, il prime sur ce qui précède ; pour ton fonctionnement (secrets, apps, outils, sécurité), ce qui précède s'applique toujours.
+
+EOF_PROMPT
+  cat /opt/dot/config/prompt.md >> "$AGENT/APPEND_SYSTEM.md"
+fi
 cp /opt/dot/defaults/mcp.json "$AGENT/mcp.json"
 # Les outils chargés seulement à la demande (réglage fixe, outil budget) : reportés dans mcp.json.
 # Un ancien réglage outil par outil d'un serveur MCP (moitié déclaré, moitié à chercher) est remis à plat.
