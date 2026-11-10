@@ -14,6 +14,8 @@ import { join } from "node:path";
 import { checkApp, fingerprint } from "./appframe.mjs";
 
 const NAME = /^[a-z][a-z0-9-]{0,39}$/;
+// Les apps d'un secret : `app: mail` ou `app: [mail, agenda]` (le même mot de passe pour deux services).
+export const appsOf = (secret) => (secret?.app === undefined ? [] : [secret.app].flat().map(String));
 
 export function createApps({ root, store, token = () => "", maxChars = () => undefined, secrets = () => ({}), now = () => new Date() }) {
   const readJson = (f) => {
@@ -29,7 +31,7 @@ export function createApps({ root, store, token = () => "", maxChars = () => und
   const filled = (s) => !!s && (!!s.oauth || String(s.value ?? "") !== "");
   function missing(record) {
     const all = secrets();
-    return Object.keys(record.manifest.secrets).filter((n) => !(all[n]?.app === record.name && filled(all[n])));
+    return Object.keys(record.manifest.secrets).filter((n) => !(appsOf(all[n]).includes(record.name) && filled(all[n])));
   }
 
   function describe(record) {
@@ -91,7 +93,7 @@ export function createApps({ root, store, token = () => "", maxChars = () => und
     const record = recordOf(app);
     if (!record || !(name in record.manifest.secrets)) return null;
     const s = secrets()[name];
-    if (s?.app !== app || !filled(s)) return null;
+    if (!appsOf(s).includes(app) || !filled(s)) return null;
     if (missing(record).length) return null;
     return s;
   }

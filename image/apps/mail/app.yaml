@@ -1,0 +1,11 @@
+name: mail
+description: Lire les mails d'une boîte (IMAP), en lecture seule.
+functions:
+  dossiers: Les dossiers de la boîte.
+  chercher: Les mails d'un dossier qui répondent à des critères (date, expéditeur, sujet, texte, non lus) - en-têtes seulement.
+  lire: Des mails entiers, décodés (expéditeur, destinataires, sujet, date, texte, pièces jointes listées).
+secrets:
+  MAIL_USER: Identifiant de la boîte mail
+  MAIL_PASSWORD: Mot de passe de la boîte mail (de préférence un mot de passe d'application)
+hosts: [ "imap.example.com:993" ]
+run: [ "node", "server.mjs" ]

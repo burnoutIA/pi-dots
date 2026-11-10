@@ -8,7 +8,7 @@ source /opt/dot/log.sh
 : "${PI_CODING_AGENT_DIR:=$DOT_HOME/agent}"
 AGENT="$PI_CODING_AGENT_DIR"
 
-mkdir -p "$AGENT/extensions" "$DOT_HOME"/{memory,inbox,workspace,browser,logs}
+mkdir -p "$AGENT/extensions" "$DOT_HOME"/{memory,inbox,workspace,browser,logs,apps}
 dot_log "environment.start"
 
 # Fichiers fournis par le dépôt : remplacés à chaque démarrage (une mise à jour de l'image s'applique).

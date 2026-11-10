@@ -34,7 +34,7 @@ import { readMail } from "./imap.mjs";
 import { createGate } from "./gate.mjs";
 import { createQuarantine } from "./quarantine.mjs";
 import { createGuard } from "./guard.mjs";
-import { BUILD_HOSTS, createApps } from "./apps.mjs";
+import { BUILD_HOSTS, appsOf, createApps } from "./apps.mjs";
 
 const CONFIG_FILE = process.env.VAULT_CONFIG ?? "/vault/dot.dot";
 // Le même fichier, vu de la machine : pour dire à la personne où il est.
@@ -149,7 +149,12 @@ function heldNotice(sessions) {
 
 // Une app demande des secrets : la personne les remplit sur sa machine, et c'est ce qui vaut accord.
 async function appNotice(app) {
-  const lines = app.missing.map((n) => `    ${n}: { value: "", app: ${app.name} }`);
+  // Un secret qui existe déjà (rempli) : la personne y ajoute l'app, sans retaper sa valeur.
+  const existing = app.missing.filter((n) => filled(vault.secrets[n]));
+  const lines = [
+    ...app.missing.filter((n) => !existing.includes(n)).map((n) => `    ${n}: { value: "", app: ${app.name} }`),
+    ...existing.map((n) => `    ${n} (existe déjà) : ajoute app: ${appsOf(vault.secrets[n]).length ? `[${[...appsOf(vault.secrets[n]), app.name].join(", ")}]` : app.name}`),
+  ];
   await notify(
     `🧩 Le dot veut mettre en service l'app « ${app.name} » : ${app.description}\n` +
       `Fonctions : ${Object.entries(app.functions).map(([f, d]) => `${f} (${d})`).join(" ; ")}\n` +
@@ -191,7 +196,7 @@ function parseVault() {
   for (const [name, secret] of Object.entries(next.secrets)) {
     if (!NAME.test(name)) throw new Error(`nom de secret invalide : ${name} (MAJUSCULES_ET_CHIFFRES)`);
     if (!secret || typeof secret !== "object") throw new Error(`secret ${name} : { value: "…", hosts: [ … ] } attendu`);
-    if (secret.app !== undefined && !/^[a-z][a-z0-9-]{0,39}$/.test(String(secret.app))) throw new Error(`secret ${name} : app « ${secret.app} » (le nom d'une app du dot)`);
+    if (secret.app !== undefined && (!appsOf(secret).length || appsOf(secret).some((a) => !/^[a-z][a-z0-9-]{0,39}$/.test(a)))) throw new Error(`secret ${name} : app « ${secret.app} » (le nom d'une app du dot, ou une liste : [mail, agenda])`);
     if (secret.app === undefined && (!Array.isArray(secret.hosts) || !secret.hosts.length)) throw new Error(`secret ${name} : « hosts » manquant (où il a le droit d'aller)`);
     if (secret.app !== undefined) secret.hosts = []; // une app ne sort que vers les serveurs de son manifeste
     if (secret.oauth && !secret.oauth.tokenUrl) throw new Error(`secret ${name} : oauth.tokenUrl manquant (adresse de renouvellement du jeton)`);
@@ -211,7 +216,7 @@ const readProviders = () => {
 const gatewayOnly = () =>
   new Set([TELEGRAM_SECRET, ...Object.values(providers).map((p) => p.secret).filter(Boolean), ...Object.entries(vault.secrets).filter(([, s]) => s?.app).map(([n]) => n)]);
 const reservedReason = (name) => {
-  const where = name === TELEGRAM_SECRET ? "à la passerelle Telegram (http://dot-vault:8080/telegram/<méthode>)" : vault.secrets[name]?.app ? `à l'app « ${vault.secrets[name].app} » (ses fonctions, chez toi en MCP)` : "à la passerelle du modèle";
+  const where = name === TELEGRAM_SECRET ? "à la passerelle Telegram (http://dot-vault:8080/telegram/<méthode>)" : vault.secrets[name]?.app ? `${appsOf(vault.secrets[name]).length > 1 ? "aux apps" : "à l'app"} « ${appsOf(vault.secrets[name]).join(" », « ")} » (ses fonctions, chez toi en MCP)` : "à la passerelle du modèle";
   return `le secret ${name} ne sert qu'${where} : il ne se place pas dans une requête`;
 };
 
@@ -1089,7 +1094,7 @@ async function onRequest(req, res) {
         '  {"secrets": [{"name": "SERVICE_USER", "label": "Identifiant du service"}], "hosts": ["*.example.com"], "readOnly": true, "purpose": "…"}',
         "",
         "Secrets disponibles :",
-        ...Object.entries(vault.secrets).filter(([, s]) => filled(s)).map(([n, s]) => `- ${n} → ${s.app ? `app ${s.app}` : s.hosts.join(", ")}${s.readOnly ? " (lecture seule)" : ""}`),
+        ...Object.entries(vault.secrets).filter(([, s]) => filled(s)).map(([n, s]) => `- ${n} → ${s.app ? `app ${appsOf(s).join(", ")}` : s.hosts.join(", ")}${s.readOnly ? " (lecture seule)" : ""}`),
       ].join("\n"),
     );
   } catch (error) {

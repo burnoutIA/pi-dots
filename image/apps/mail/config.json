@@ -1,0 +1,5 @@
+{
+  "server": "imap.example.com:993",
+  "user": "MAIL_USER",
+  "password": "MAIL_PASSWORD"
+}

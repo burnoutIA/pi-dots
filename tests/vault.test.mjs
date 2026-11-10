@@ -494,6 +494,9 @@ test("apps : mise en service par le cadre, accord en remplissant le secret, port
   const active = (await (await outils("apps")).json()).apps;
   assert.deepEqual(active.map((a) => [a.name, a.status, a.run]), [["demo", "active", ["node", "server.js"]]]);
   assert.equal(await (await outils("secret?app=demo&name=DEMO_KEY")).text(), "demo-s3cret");
+  patchVault(CONFIG, { secrets: { DEMO_KEY: { value: "demo-s3cret", app: ["agenda", "demo"] } } });
+  await settle();
+  assert.equal(await (await outils("secret?app=demo&name=DEMO_KEY")).text(), "demo-s3cret", "un secret partagé par deux apps");
   assert.equal((await outils("secret?app=demo&name=KEY")).status, 403, "un secret hors de son manifeste");
   assert.equal((await outils("secret?app=autre&name=DEMO_KEY")).status, 403);
   const listed = await (await call("/_vault/apps")).json();
@@ -502,7 +505,7 @@ test("apps : mise en service par le cadre, accord en remplissant le secret, port
   // Le dot ne place pas le secret d'une app lui-même.
   const relay = await call(svc("/v1"), { headers: { authorization: "Bearer {{DEMO_KEY}}" } });
   assert.equal(relay.status, 403);
-  assert.match(await relay.text(), /ne sert qu'à l'app « demo »/);
+  assert.match(await relay.text(), /ne sert qu'aux apps « agenda », « demo »/);
 
   // Au proxy : l'app sort avec son identité, vers ses serveurs seulement.
   const connect = (target, user, pass) =>

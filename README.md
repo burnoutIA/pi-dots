@@ -237,7 +237,7 @@ vault:
 | `value` | la valeur (ou `oauth` : `clientId`, `clientSecret`, `refreshToken`, `tokenUrl`, pour un jeton que le coffre renouvelle lui-même) |
 | `hosts` | **obligatoire** : les seuls serveurs vers lesquels ce secret peut partir. Sans ça, le dot pourrait l'envoyer n'importe où |
 | `readOnly` | facultatif : une requête qui porte ce secret ne peut que lire (`GET`, `HEAD`, `OPTIONS`, `PROPFIND`, `REPORT`) |
-| `app` | le secret appartient à une app du dot (voir plus bas) : seule elle le reçoit, et `hosts` n'a pas lieu d'être |
+| `app` | le secret appartient à une app du dot (voir plus bas), ou à plusieurs (`app: [mail, agenda]`) : seules elles le reçoivent, et `hosts` n'a pas lieu d'être |
 
 Dans une requête du dot : `Authorization: Bearer {{SERVICE_KEY}}`, ou `Authorization: Basic {{basic:SERVICE_USER:SERVICE_PASSWORD}}`. Les marqueurs marchent aussi dans l'adresse. La clé du modèle (celle que nomme `apiKey`) et `TELEGRAM_TOKEN` n'y servent pas : leurs passerelles s'en chargent.
 
@@ -250,6 +250,8 @@ Pour un service qui demande un mot de passe ou une clé, le dot écrit une **app
 - **Le dot la propose** : il écrit son code et son manifeste (ce qu'elle fait, ses fonctions, ses secrets, les serveurs qu'elle joint), puis demande sa mise en service. Le coffre vérifie qu'elle reste lisible : du code source seulement, `DOT_APP_MAX_CHARS` au plus, des dépendances à versions exactes. Il en garde une copie figée, hors de portée du dot.
 - **Tu es prévenu** (Telegram), avec ce que fait l'app et les lignes à ajouter dans `vault.secrets` : `NOM: { value: "", app: <nom> }`.
 - **Tu donnes ton accord en remplissant ces secrets** sur ta machine, jamais par Telegram. L'app démarre alors, et ses fonctions arrivent chez le dot sans redémarrage. Sans réponse, rien ne se passe.
+- **Une app livrée** : `mail` lit une boîte mail (IMAP) en lecture seule, mails décodés. Le dot l'installe pour ta boîte (une app par boîte) ; tu rattaches ses deux secrets.
+- **Un secret rattaché à une app ne sert plus qu'à elle** : le dot ne peut plus l'utiliser dans ses propres requêtes. Si le même mot de passe sert aussi à autre chose (un agenda chez le même fournisseur, par exemple), ne le rattache que quand cet usage aura lui aussi son app.
 - **Pendant qu'elle tourne**, elle ne reçoit que ses secrets, ne joint que ses serveurs, et ses réponses au dot sont masquées. Une modification de son code par le dot n'a d'effet qu'après une nouvelle demande.
 
 ### Ajouter un secret : c'est le dot qui le demande

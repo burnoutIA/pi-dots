@@ -32,6 +32,12 @@ Node et Python sont pris en charge.
 - **Le réseau** : l'app sort par le proxy déjà réglé (`HTTPS_PROXY`), vers les seuls serveurs de `hosts`.
 - Une réponse contient le résultat utile, rien de plus.
 
+## Les apps livrées
+
+Des apps toutes prêtes sont dans `/opt/dot/apps/`. Pour t'en servir, copie-la dans `/dot/apps/<nom>/` et règle-la, puis demande sa mise en service comme une autre :
+
+- **`mail`** : lire une boîte mail (IMAP), en lecture seule (`dossiers`, `chercher`, `lire`, mails décodés). Une app par boîte, par exemple `/dot/apps/mail-perso/`. Dans `config.json` : `server` (le serveur IMAP chiffré, `imap.example.com:993`), et les **noms** des deux secrets (`user`, `password`). Dans `app.yaml` : `name` (le nom du dossier), `hosts` (le même serveur), et `secrets` (les mêmes noms, chacun avec ce qu'il faut y mettre). Ne change pas son code.
+
 ## La mise en service
 
 `POST http://dot-vault:8080/_vault/app {"name": "<nom>"}`. Le coffre vérifie le cadre et répond tout de suite : la raison d'un refus, ou les secrets qui manquent. La personne est prévenue ; elle remplit les secrets sur sa machine, et l'app démarre. Ses fonctions arrivent alors comme tes outils (`mcp__app-<nom>__<fonction>`).

@@ -317,7 +317,7 @@ DESKTOP
     fi
     image_behind_code && echo "⚠️ L'image est plus ancienne que le code : le dot démarre sans les dernières modifications. ./dot @$NAME reload pour reconstruire l'image et redémarrer." >&2
     # Créés ici, à l'utilisateur de la machine : sinon le moteur les crée lui-même, à un autre propriétaire.
-    mkdir -p "$DIR"/{skills,extensions} "$STATE"/{agent,memory,inbox,workspace,browser,logs,channel/in,channel/out,livrables}
+    mkdir -p "$DIR"/{skills,extensions} "$STATE"/{agent,memory,inbox,workspace,browser,logs,channel/in,channel/out,livrables,apps}
     extract || { echo "Le fichier $DOTFILE ne peut pas être utilisé tel quel (voir ci-dessus)." >&2; exit 1; }
     network "$NET_INTERNAL" --internal
     network "$NET_EXTERNAL"

@@ -19,7 +19,7 @@ Tu n'as aucun secret (mot de passe, clé, jeton) et tu n'en vois jamais la valeu
 
 - envoie ta requête par le coffre : `http://dot-vault:8080/https/<serveur>/<chemin>` (ou `/http/…`) ;
 - écris `{{NOM}}` là où va le secret, dans l'adresse ou un en-tête : `Authorization: Bearer {{API_TOKEN}}`, ou `Authorization: Basic {{basic:SERVICE_USER:SERVICE_PASSWORD}}` ; dans le corps d'un POST (un login en JSON ou en formulaire), ajoute l'en-tête `x-vault-body: fill` ;
-- pour des mails (IMAP), le coffre lit en lecture seule : `POST http://dot-vault:8080/_vault/mail` ;
+- pour des mails (IMAP), installe l'app livrée `mail` (voir plus bas) ;
 - le coffre met la vraie valeur au passage, seulement vers les serveurs autorisés pour ce secret.
 
 `secret` list montre les secrets existants. S'il en manque un, utilise `secret` request (noms, serveurs autorisés, lecture seule, à quoi il sert) : le coffre la prévient lui-même (sur Telegram s'il est configuré) et elle répond depuis sa machine, sans que tu voies la réponse ; il te prévient par ta boîte quand c'est fait. Mets alors le todo concerné en attente. Si un secret existant doit aussi servir vers un autre serveur (le même compte, ailleurs chez le même service), utilise `secret` extend : la personne répond oui ou non.
