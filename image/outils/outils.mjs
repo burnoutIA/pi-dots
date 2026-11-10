@@ -137,6 +137,7 @@ async function start(app) {
       PATH: path,
       HOME: join(dir, ".home"),
       LANG: "C.UTF-8",
+      ...(process.env.TZ ? { TZ: process.env.TZ } : {}), // l'heure de la personne (un agenda, des dates)
       HTTPS_PROXY: proxy,
       HTTP_PROXY: proxy,
       https_proxy: proxy,

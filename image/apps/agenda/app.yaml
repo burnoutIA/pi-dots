@@ -1,0 +1,10 @@
+name: agenda
+description: Lire un agenda (CalDAV), en lecture seule.
+functions:
+  agendas: Les calendriers du compte.
+  evenements: Les événements des prochains jours (ou à partir d'une date), récurrences comprises, triés par date.
+secrets:
+  AGENDA_USER: Identifiant du compte d'agenda
+  AGENDA_PASSWORD: Mot de passe du compte d'agenda (de préférence un mot de passe d'application)
+hosts: [ "caldav.example.com:443" ]
+run: [ "python3", "server.py" ]

@@ -31,10 +31,11 @@ model:
           maxTokens: 32768
 vault:
   # Exemple : valeurs vidées. Remplis-les, ou laisse le dot les demander (./dot secret).
+  # Les secrets iCloud appartiennent aux apps mail-icloud et agenda-icloud (voir le README, « Les apps »).
   secrets:
     MODEL_KEY: { value: "MON_MOT_DE_PASSE", hosts: [ host.docker.internal:4748 ] }
-    ICLOUD_USER: { value: "MON_MOT_DE_PASSE", hosts: [ "*.icloud.com", imap.mail.me.com:993 ], readOnly: true }
-    ICLOUD_PASSWORD: { value: "MON_MOT_DE_PASSE", hosts: [ "*.icloud.com", imap.mail.me.com:993 ], readOnly: true }
+    ICLOUD_USER: { app: agenda-icloud, value: "MON_MOT_DE_PASSE" }  # identifiant Apple
+    ICLOUD_PASSWORD: { app: [mail-icloud, agenda-icloud], value: "MON_MOT_DE_PASSE" }  # mot de passe d'application iCloud
     TELEGRAM_TOKEN: { value: "MON_MOT_DE_PASSE", hosts: [ api.telegram.org ] }
-    ICLOUD_MAIL: { value: "MON_MOT_DE_PASSE", hosts: [ imap.mail.me.com:993 ], readOnly: true }
+    ICLOUD_MAIL: { app: mail-icloud, value: "MON_MOT_DE_PASSE" }  # adresse @icloud.com (identifiant IMAP)
   allow: []

@@ -256,7 +256,7 @@ Pour un service qui demande un mot de passe ou une clé, le dot écrit une **app
 - **Une modification par le dot** est relue à son tour ; l'ancienne version tourne jusqu'à un avis favorable. Tu es prévenu de ce qui a changé.
 - **Chaque jour**, les dépendances des apps en service sont revérifiées dans OSV : une vulnérabilité publiée depuis t'est signalée.
 - **`./dot apps`** montre tes apps, leur état et l'avis du relecteur ; `./dot apps couper <nom>` en arrête une.
-- **Une app livrée** : `mail` lit une boîte mail (IMAP) en lecture seule, mails décodés. Le dot l'installe pour ta boîte (une app par boîte) ; tu rattaches ses deux secrets.
+- **Des apps livrées** : `mail` lit une boîte mail (IMAP), mails décodés ; `agenda` lit un agenda (CalDAV), récurrences comprises. Toutes deux en lecture seule. Le dot les installe pour ton compte (une app par compte) ; tu rattaches leurs secrets.
 - **Un secret rattaché à une app ne sert plus qu'à elle** : le dot ne peut plus l'utiliser dans ses propres requêtes. Si le même mot de passe sert aussi à autre chose (un agenda chez le même fournisseur, par exemple), ne le rattache que quand cet usage aura lui aussi son app.
 - **Pendant qu'elle tourne**, elle ne reçoit que ses secrets, ne joint que ses serveurs, et ses réponses au dot sont masquées. Une modification de son code par le dot n'a d'effet qu'après une nouvelle demande.
 

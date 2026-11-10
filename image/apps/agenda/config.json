@@ -1,0 +1,6 @@
+{
+  "server": "https://caldav.example.com",
+  "home": "",
+  "user": "AGENDA_USER",
+  "password": "AGENDA_PASSWORD"
+}

@@ -37,6 +37,7 @@ Node et Python sont pris en charge.
 Des apps toutes prêtes sont dans `/opt/dot/apps/`. Pour t'en servir, copie-la dans `/dot/apps/<nom>/` et règle-la, puis demande sa mise en service comme une autre :
 
 - **`mail`** : lire une boîte mail (IMAP), en lecture seule (`dossiers`, `chercher`, `lire`, mails décodés). Une app par boîte, par exemple `/dot/apps/mail-perso/`. Dans `config.json` : `server` (le serveur IMAP chiffré, `imap.example.com:993`), et les **noms** des deux secrets (`user`, `password`). Dans `app.yaml` : `name` (le nom du dossier), `hosts` (le même serveur), et `secrets` (les mêmes noms, chacun avec ce qu'il faut y mettre). Ne change pas son code.
+- **`agenda`** : lire un agenda (CalDAV), en lecture seule (`agendas`, `evenements`, récurrences comprises). Dans `config.json` : `server` (l'adresse CalDAV du fournisseur, `https://caldav.example.com`, d'où la maison des calendriers est découverte) ou directement `home` (l'adresse de la maison des calendriers, si tu la connais), et les **noms** des deux secrets. Dans `app.yaml` : `name`, `hosts` (le ou les serveurs, `*.example.com:443` si le fournisseur répartit ses comptes sur plusieurs serveurs) et `secrets`. Ne change pas son code.
 
 ## La mise en service
 
