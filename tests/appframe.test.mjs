@@ -41,6 +41,7 @@ test("une app dans le cadre : manifeste lu, taille comptée, empreinte stable", 
 
 test("le manifeste : complet, et au nom du dossier", () => {
   assert.match(checkApp(app({ "app.yaml": null })).reason, /app.yaml illisible : absent/);
+  assert.match(checkApp(app({ "app.yaml": MANIFEST.replace("  saluer: Dit bonjour.", "  saluer: Météo : le temps du jour") })).reason, /entre guillemets/, "le piège des deux-points");
   assert.match(checkApp(app({ "app.yaml": MANIFEST.replace("name: demo", "name: autre") }), { name: "demo" }).reason, /dossier s'appelle/);
   assert.match(checkApp(app({ "app.yaml": MANIFEST.replace(/run:.*\n/, "") })).reason, /^run/);
   assert.match(checkApp(app({ "app.yaml": MANIFEST.replace("DEMO_KEY", "demo_key") })).reason, /secrets : nom invalide/);

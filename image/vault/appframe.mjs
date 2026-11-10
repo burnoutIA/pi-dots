@@ -32,7 +32,10 @@ export function readManifest(dir, expectedName) {
   try {
     m = YAML.parse(readFileSync(join(dir, "app.yaml"), "utf8"));
   } catch (error) {
-    return fail(`app.yaml illisible : ${error.code === "ENOENT" ? "absent" : error.message}`);
+    if (error.code === "ENOENT") return fail("app.yaml illisible : absent");
+    // Le piège le plus courant : un texte qui contient « : » sans guillemets.
+    const hint = /mapping|Nested|Implicit keys/i.test(error.message) ? " (un texte qui contient « : » doit être entre guillemets, ex. lire: \"Les mails : en-têtes seulement\")" : "";
+    return fail(`app.yaml illisible : ${error.message.split("\n")[0]}${hint}`);
   }
   if (!m || typeof m !== "object") return fail("app.yaml : un objet attendu (name, description, functions, secrets, hosts, run)");
   if (!NAME.test(String(m.name ?? ""))) return fail("name : minuscules, chiffres et tirets (40 caractères au plus)");
