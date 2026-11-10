@@ -8,7 +8,8 @@
 //   - une session exposée en cours : ce qui a été ajouté ou modifié est rangé en quarantaine, et le
 //     disque est remis comme la référence.
 //
-// Surveillé : skills/, extensions/, la mémoire (state/memory/MEMORY.md et projets/), et, dans
+// Surveillé : skills/, extensions/, les apps écrites par le dot (state/apps/), la mémoire
+// (state/memory/MEMORY.md et projets/), et, dans
 // state/memory/, la définition des tâches planifiées, des veilles et des objectifs. Leur
 // fonctionnement normal (prochaine échéance, état d'une veille, avancement des todos) n'est pas
 // comparé, et un retrait n'est pas annulé : il ne peut pas installer d'instructions.
@@ -27,7 +28,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-const TREES = ["skills", "extensions", "state/memory/projets"];
+const TREES = ["skills", "extensions", "state/memory/projets", "state/apps"];
 const FILES = ["state/memory/MEMORY.md"];
 // Fichiers JSON : la liste, et les champs qui disent ce que l'élément fait (le reste est son fonctionnement).
 const RECORDS = [

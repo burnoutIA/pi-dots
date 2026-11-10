@@ -167,11 +167,9 @@ def describe(e) -> str:
     if t == "model.up":
         return f"✅ modèle de retour après {e.get('downForMin')} min : reprise du travail"
     if t == "secret.requested":
-        return f"🔐 secret demandé à la personne : {', '.join(e.get('names') or [])} → {', '.join(e.get('hosts') or [])} · {e.get('purpose', '')}"
+        return f"🔐 secrets de l'app {e.get('app')} demandés à la personne : {', '.join(e.get('names') or [])}"
     if t == "secret.saved":
-        return f"🔐 secret enregistré : {', '.join(e.get('names') or [])} → {', '.join(e.get('hosts') or [])}{' (lecture seule)' if e.get('readOnly') else ''}"
-    if t == "secret.extended":
-        return f"🔐 accès élargi : {', '.join(e.get('names') or [])} → + {', '.join(e.get('hosts') or [])}"
+        return f"🔐 secrets de l'app {e.get('app')} enregistrés : {', '.join(e.get('names') or [])}" + (" (dans le fichier)" if e.get("byHand") else "")
     if t == "secret.expired":
         return f"🔐 demande de secret expirée sans réponse : {', '.join(e.get('names') or [])}"
     if t == "secret.cancelled":

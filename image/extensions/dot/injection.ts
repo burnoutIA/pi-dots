@@ -12,9 +12,14 @@
 // Le détecteur est interchangeable (DOT_INJECTION_DETECTOR, voir /opt/dot/detectors/index.mjs).
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { trustedCommand, trustedPath } from "./trusted.ts";
 import { log } from "./log.ts";
 
 // Les outils du dot, et l'écriture de fichiers : leur résultat vient du dot lui-même.
+// Les fichiers livrés avec l'image et les apps du dot : leur lecture n'est pas un contenu venu du
+// dehors (voir trusted.ts, et le gardien du coffre, qui retire ce qu'une session exposée écrit dans
+// /dot/apps/).
+export const fromImage = (path: unknown) => typeof path === "string" && trustedPath(path);
 const OWN_TOOLS = new Set(["budget", "doctor", "forget", "notify", "objective", "remember", "schedule", "secret", "todo", "watch", "write", "edit"]);
 const MAX_CHARS = 400_000; // au-delà, la fin n'est pas analysée (et c'est noté)
 const DETECTORS = process.env.DOT_DETECTORS ?? "/opt/dot/detectors/index.mjs";
@@ -41,6 +46,8 @@ export async function guard(
   chunks: (text: string) => string[],
 ): Promise<{ content: Content[]; verdict: Verdict } | null> {
   if (OWN_TOOLS.has(toolName)) return null;
+  if (toolName === "read" && fromImage((input as any)?.path)) return null;
+  if (toolName === "bash" && trustedCommand((input as any)?.command)) return null;
   const text = content.filter((c) => c.type === "text" && typeof c.text === "string").map((c) => c.text).join("\n");
   if (!text.trim()) return null;
   let worst: Verdict | null = null;

@@ -69,7 +69,7 @@ Le reste de son travail continue normalement : elle lit, cherche, produit des li
 
 **Les outils du dot** (`remember`, `forget`, `schedule`, `watch`, `objective`, une demande d'app) : l'extension les met de côté avant exécution (`tool_call`), au lieu de les exécuter. Le nom de l'outil suffit à savoir ce qu'il change. Le dot reçoit une réponse claire : « mis de côté, la session a lu un contenu suspect ; ce sera proposé à la personne ».
 
-**Les fichiers** (`skills/`, `extensions/`, `state/memory/MEMORY.md` et `projets/`) : on ne cherche pas à deviner ce qu'une commande va écrire. `bash` peut écrire de mille façons (redirection, `sed -i`, script, Python, commande encodée), et aucune analyse ne les reconnaît toutes. On regarde le résultat, quel que soit le moyen. Le coffre tient une **copie de référence** de ces fichiers et la compare au disque toutes les 5 secondes :
+**Les fichiers** (`skills/`, `extensions/`, les apps du dot `state/apps/`, `state/memory/MEMORY.md` et `projets/`) : on ne cherche pas à deviner ce qu'une commande va écrire. `bash` peut écrire de mille façons (redirection, `sed -i`, script, Python, commande encodée), et aucune analyse ne les reconnaît toutes. On regarde le résultat, quel que soit le moyen. Le coffre tient une **copie de référence** de ces fichiers et la compare au disque toutes les 5 secondes :
 
 - aucune session exposée en cours : ce qui a changé est accepté, et la référence suit ;
 - une session exposée en cours : ce qui a été ajouté ou modifié est rangé en **quarantaine**, et le disque est remis comme la référence (un fichier supprimé est remis aussi).
@@ -114,6 +114,7 @@ Ce qui est mis de côté (appels d'outils et fichiers retirés) attend ta décis
 
 ## Ce que ça ne fait pas
 
+- **Ce qui n'est pas analysé** : les résultats des outils du dot, et la lecture par `read` d'un fichier livré avec l'image (`/opt/dot/`) ou d'une app du dot (`/dot/apps/`, que le coffre surveille). Le détecteur prend souvent pour une injection un texte technique qui parle de secrets (le guide des apps, le code d'une app) : sans cette exception, le dot qui écrit une app passait en exposé à chaque relecture. Le même fichier lu par `bash` reste analysé.
 - **Tout ce qu'une session exposée écrit n'est pas suivi.** Un fichier de travail (`state/workspace/`), un livrable, une note qu'un run suivant relirait de lui-même peut encore porter une injection d'une session à l'autre. Sont suivis ce qui déclenche ou oriente un run (boîte, événements, todos, objectifs) et ce qui modifie le dot (skills, extensions, mémoire, tâches, veilles).
 - **Une fin de session peut être annoncée à tort.** Le dot peut joindre les routes du coffre : une session détournée, et soigneuse, pourrait annoncer sa propre fin. Pour un run, ça ne sert à rien avant `DOT_RUN_MINUTES` ; pour la conversation, elle redeviendrait libre.
 

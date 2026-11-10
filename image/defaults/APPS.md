@@ -29,7 +29,7 @@ Node et Python sont pris en charge.
 
 - C'est un **serveur MCP en stdio** : une requête JSON-RPC par ligne sur l'entrée, une réponse par ligne sur la sortie (le SDK MCP officiel le fait). Ses outils portent les noms de `functions`. N'écris rien d'autre sur la sortie ; tes traces vont sur la sortie d'erreur.
 - **Un secret se demande à la porte**, au moment où il sert : `GET $DOT_SECRETS_URL/<NOM>` avec l'en-tête `Authorization: Bearer $DOT_APP_TOKEN`. Seuls ceux du manifeste sont donnés. Ils ne sont jamais dans l'environnement ni dans un fichier, et ne doivent jamais revenir dans une réponse.
-- **Le réseau** : l'app sort par le proxy déjà réglé (`HTTPS_PROXY`), vers les seuls serveurs de `hosts`.
+- **Le réseau** : l'app sort par le proxy déjà réglé (`HTTPS_PROXY`, avec son identité), vers les seuls serveurs de `hosts`. En Node, utilise `fetch` : il passe par le proxy tout seul (pas les modules `http`/`https`, qui l'ignorent). En Python, `urllib.request` aussi (voir l'app livrée `agenda`). Pour un protocole qui n'est pas du web (IMAP…), un tunnel `CONNECT` par ce proxy, comme l'app livrée `mail` (`imap.mjs`).
 - Une réponse contient le résultat utile, rien de plus.
 
 ## Les apps livrées
@@ -38,6 +38,8 @@ Des apps toutes prêtes sont dans `/opt/dot/apps/`. Pour t'en servir, copie-la d
 
 - **`mail`** : lire une boîte mail (IMAP), en lecture seule (`dossiers`, `chercher`, `lire`, mails décodés). Une app par boîte, par exemple `/dot/apps/mail-perso/`. Dans `config.json` : `server` (le serveur IMAP chiffré, `imap.example.com:993`), et les **noms** des deux secrets (`user`, `password`). Dans `app.yaml` : `name` (le nom du dossier), `hosts` (le même serveur), et `secrets` (les mêmes noms, chacun avec ce qu'il faut y mettre). Ne change pas son code.
 - **`agenda`** : lire un agenda (CalDAV), en lecture seule (`agendas`, `evenements`, récurrences comprises). Dans `config.json` : `server` (l'adresse CalDAV du fournisseur, `https://caldav.example.com`, d'où la maison des calendriers est découverte) ou directement `home` (l'adresse de la maison des calendriers, si tu la connais), et les **noms** des deux secrets. Dans `app.yaml` : `name`, `hosts` (le ou les serveurs, `*.example.com:443` si le fournisseur répartit ses comptes sur plusieurs serveurs) et `secrets`. Ne change pas son code.
+
+Pour relire ton app (ou une app livrée), utilise l'outil `read`, pas `cat` ou `head` : un code qui parle de secrets ressemble parfois à une injection pour le filtre, et une session qui en lit passe en prudence (plus de mise en service tant qu'elle dure). `read` sait que ces fichiers viennent de toi.
 
 ## La mise en service
 

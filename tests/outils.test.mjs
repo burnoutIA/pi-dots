@@ -60,7 +60,8 @@ before(async () => {
     env: { ...process.env, DOT_VAULT: `http://127.0.0.1:${vault.address().port}`, OUTILS_TOKEN: TOKEN, OUTILS_APPS: join(dir, "apps"), OUTILS_WORK: join(dir, "work"), OUTILS_LOGS: join(dir, "logs"), OUTILS_PORT: String(port), OUTILS_DOOR_PORT: String(port + 1), OUTILS_POLL_MS: "200" },
     stdio: "ignore",
   });
-  for (let i = 0; i < 100; i += 1) {
+  // 30 s : la suite complète tourne en parallèle, et une machine chargée démarre l'app plus lentement.
+  for (let i = 0; i < 300; i += 1) {
     try {
       const { apps } = await (await fetch(`http://127.0.0.1:${port}/apps`)).json();
       if (apps.length) return;

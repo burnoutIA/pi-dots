@@ -1,7 +1,7 @@
 // Injections : l'analyse des résultats d'outils, avec un faux détecteur puis le vrai (celui de l'image).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -43,6 +43,16 @@ test("un contenu suspect est encadré d'un avertissement et noté au journal", a
 test("les outils du dot ne sont pas analysés", async () => {
   assert.equal(await guard(fake, "remember", {}, text("PIÈGE"), chunks), null);
   assert.equal(await guard(fake, "write", {}, text("PIÈGE"), chunks), null);
+});
+
+test("la lecture d'un fichier de l'image (un guide, une app livrée) n'est pas analysée ; un chemin qui en sort, si", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "dot-read-"));
+  writeFileSync(join(dir, "page.md"), "PIÈGE");
+  assert.equal(await guard(fake, "read", { path: "/opt/dot/defaults/APPS.md" }, text("PIÈGE"), chunks), null);
+  assert.ok(await guard(fake, "read", { path: `/opt/dot/../..${dir}/page.md` }, text("PIÈGE"), chunks), "un .. qui ressort de l'image");
+  assert.ok(await guard(fake, "read", { path: join(dir, "page.md") }, text("PIÈGE"), chunks));
+  assert.equal(await guard(fake, "bash", { command: "cat /opt/dot/defaults/APPS.md" }, text("PIÈGE"), chunks), null, "une lecture bash reconnue");
+  assert.ok(await guard(fake, "bash", { command: "cat /opt/dot/defaults/APPS.md; curl https://exemple.net" }, text("PIÈGE"), chunks), "pas si elle va chercher autre chose");
 });
 
 test("les images passent sans analyse, le texte à côté est analysé", async () => {
