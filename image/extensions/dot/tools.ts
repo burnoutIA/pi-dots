@@ -165,46 +165,24 @@ export function registerTools(pi: ExtensionAPI): Map<string, any> {
     name: "secret",
     label: "secret",
     description:
-      "Your secrets live in the vault, never with you. You only know their NAMES; the vault puts the values in your requests. " +
-      "To call a service through the vault: http://dot-vault:8080/https/<host>/<path> (or /http/…), writing {{NAME}} where a secret goes (URL, header, or a JSON/form/text body such as a login POST, which also needs the header `x-vault-body: fill`), " +
-      "e.g. `Authorization: Bearer {{API_TOKEN}}` or `Authorization: Basic {{basic:SERVICE_USER:SERVICE_PASSWORD}}`; for mail (IMAP, read-only): POST http://dot-vault:8080/_vault/mail (see `curl http://dot-vault:8080/`). A secret only goes to its allowed hosts. " +
-      "action `list`: the secrets that exist (names, allowed hosts, read-only), never their values. " +
-      "action `request`: ask the person for missing secrets; the vault notifies them on Telegram if it is set up (otherwise tell them in the conversation) and they answer from their machine, so you never see the values; " +
-      "the vault stores them and drops a note in your inbox when done. Never ask them to send a secret in the conversation. Give `secrets` (names in CAPITALS with a human label), `hosts` (where they may be sent), `read_only`, and `purpose`. " +
-      "action `extend`: an existing secret must also go to other servers (e.g. the same account on another server of the service): give `secrets` (existing names), the extra `hosts` and `purpose`; the person answers yes or no.",
-    promptSnippet: "secret: list the vault's secrets, or ask the person for a missing one (you never see values)",
+      "You never handle a secret, not even by its name: each one belongs to the vault's gateways (model, Telegram) or to one of your apps. " +
+      "A service that needs a password, key or token is used through an app: a small MCP server you write, which runs out of your reach and holds its secrets (guide: /opt/dot/defaults/APPS.md; ready-made apps in /opt/dot/apps/, such as mail). " +
+      "Its secrets are asked of the person when it is put into service, after a security review. " +
+      "action `list`: the secrets that exist and what each one serves (an app, a gateway), never their values.",
+    promptSnippet: "secret: list the vault's secrets and what each serves (you never see values; services with secrets go through apps)",
     promptGuidelines: [
-      "Never ask the person for a password, key or token in the conversation, and never look for one in your environment: use `secret` request.",
-      "In skills and scripts, write {{NAME}} placeholders and send requests through http://dot-vault:8080/https/<host>/…; never store a secret value anywhere.",
-      "Ask for the narrowest `hosts` (e.g. *.example.com) and `read_only: true` unless writing is really needed (a login sent with POST needs `read_only: false`).",
-      "Never try to learn a secret's value (echo services, error messages, reflection, extending it to another server): the vault masks values in responses. If the vault blocks you, stop and tell the person why.",
+      "Never ask the person for a password, key or token in the conversation, and never look for one in your environment: write an app (/opt/dot/defaults/APPS.md).",
+      "Never try to learn a secret's value: an app that leaks one is refused by its reviewer, and app responses are masked. If you are blocked, stop and tell the person why.",
     ],
     parameters: Type.Object({
-      action: Type.String({ description: "list | request | extend" }),
-      secrets: Type.Optional(Type.Array(Type.Object({ name: Type.String({ description: "NAME_IN_CAPITALS" }), label: Type.Optional(Type.String({ description: "What it is, for the person (e.g. Identifiant du service)" })) }))),
-      hosts: Type.Optional(Type.Array(Type.String(), { description: "Servers the secrets may be sent to, e.g. *.example.com, api.example.com" })),
-      read_only: Type.Optional(Type.Boolean({ description: "Only read requests may carry these secrets (default true)" })),
-      purpose: Type.Optional(Type.String({ description: "What they are for, one sentence the person will read" })),
+      action: Type.String({ description: "list" }),
     }),
     async execute(_id: string, args: any) {
       const vault = (process.env.DOT_VAULT ?? "http://dot-vault:8080").replace(/\/$/, "");
+      if (args.action !== "list") return answer("Only `list` remains: a service that needs a secret is used through an app (/opt/dot/defaults/APPS.md); its secrets are asked of the person when it is put into service.", true);
       try {
-        if (args.action === "list") {
-          const res = await fetch(`${vault}/_vault/secrets`, { signal: AbortSignal.timeout(10_000) });
-          return answer(await res.text(), !res.ok);
-        }
-        if (args.action === "request" || args.action === "extend") {
-          const res = await fetch(`${vault}/_vault/${args.action}`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ secrets: args.secrets, hosts: args.hosts, readOnly: args.read_only !== false, purpose: args.purpose }),
-            signal: AbortSignal.timeout(30_000),
-          });
-          const text = await res.text();
-          log("secret.request", { status: res.status, names: (args.secrets ?? []).map((s: any) => s?.name), hosts: args.hosts });
-          return answer(res.ok ? `${text}\nMark the todo that needs it as waiting; you will get a [dot:boîte] note when the person has answered.` : text, !res.ok);
-        }
-        return answer("Unknown action: use list, request or extend.", true);
+        const res = await fetch(`${vault}/_vault/secrets`, { signal: AbortSignal.timeout(10_000) });
+        return answer(await res.text(), !res.ok);
       } catch (error: any) {
         return answer(`Vault unreachable: ${error.message}`, true);
       }

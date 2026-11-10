@@ -33,7 +33,7 @@ const service = http.createServer((req, res) => {
       res.setHeader("content-type", "application/json");
       return res.end(JSON.stringify({ choices: [{ message: { content } }] }));
     }
-    if (req.url.startsWith("/slow")) {
+    if (req.url.includes("/slow")) {
       slow.roles.push(req.headers["x-dot-role"] ?? null);
       slow.now += 1;
       slow.max = Math.max(slow.max, slow.now);
@@ -124,79 +124,30 @@ after(() => {
 const call = (path, init = {}) => fetch(`http://127.0.0.1:${vaultPort}${path}`, init);
 const svc = (path) => `/http/127.0.0.1:${servicePort}${path}`;
 
-test("les marqueurs sont remplacés dans les en-têtes et l'adresse", async () => {
-  await call(svc("/v1"), { headers: { authorization: "Bearer {{KEY}}" } }).then((r) => r.text());
-  assert.equal(seen.auth, "Bearer s3cret-key");
-  await call(svc("/bot%7B%7BKEY%7D%7D/x")).then((r) => r.text());
-  assert.equal(seen.url, "/bots3cret-key/x");
-  await call(svc("/"), { method: "PROPFIND", headers: { authorization: "Basic {{basic:USER:PASS}}" } }).then((r) => r.text());
-  assert.equal(seen.auth, `Basic ${Buffer.from("moi:mdp").toString("base64")}`);
-});
-
-test("les marqueurs sont remplacés dans un corps JSON ou formulaire, échappés selon le format", async () => {
-  await call(svc("/login"), { method: "POST", headers: { "content-type": "application/json", "x-vault-body": "fill" }, body: '{"username":"{{KEY}}","password":"{{LOGIN_PASS}}"}' }).then((r) => r.text());
-  assert.deepEqual(JSON.parse(seen.body), { username: "s3cret-key", password: 'a"b\\c&d=e' });
-  await call(svc("/login"), { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "x-vault-body": "fill" }, body: "u={{KEY}}&p={{LOGIN_PASS}}" }).then((r) => r.text());
-  assert.equal(new URLSearchParams(seen.body).get("p"), 'a"b\\c&d=e');
-  await call(svc("/up"), { method: "POST", headers: { "content-type": "application/octet-stream", "x-vault-body": "fill", authorization: "Bearer {{KEY}}" }, body: "{{KEY}}" }).then((r) => r.text());
-  assert.equal(seen.body, "{{KEY}}"); // binaire : jamais touché
+test("le relais à {{NOM}} n'existe plus : ses routes le disent au dot", async () => {
+  for (const [path, init] of [[svc("/v1"), { headers: { authorization: "Bearer {{KEY}}" } }], ["/_vault/request", { method: "POST", body: "{}" }], ["/_vault/extend", { method: "POST", body: "{}" }], ["/_vault/mail", { method: "POST", body: "{}" }]]) {
+    const r = await call(path, init);
+    assert.equal(r.status, 410, path);
+    assert.match(await r.text(), /une app \(guide : \/opt\/dot\/defaults\/APPS\.md\)/);
+  }
+  assert.equal(seen, undefined, "rien n'est parti vers le service");
 });
 
 test("les appels au modèle passent un par un ; les autres requêtes ne font pas la queue", async () => {
-  const model = (role) => call(svc("/slow/v1/chat/completions"), { method: "POST", headers: { authorization: "Bearer {{KEY}}", "x-dot-role": role }, body: "{}" }).then((r) => r.text());
+  const model = (role) => call("/model/local/slow/chat/completions", { method: "POST", headers: { authorization: "Bearer dot-vault", "x-dot-role": role }, body: "{}" }).then((r) => r.text());
   await Promise.all([model("worker"), model("conversation"), model("worker")]);
   assert.equal(slow.max, 1, "jamais deux appels au modèle en même temps");
   assert.deepEqual(slow.roles, [null, null, null], "l'étiquette ne sort pas du coffre");
   slow.max = 0;
-  await Promise.all([call(svc("/slow/a"), { headers: { authorization: "Bearer {{KEY}}" } }), call(svc("/slow/b"), { headers: { authorization: "Bearer {{KEY}}" } })]);
+  await Promise.all([call("/model/local/slow/a"), call("/model/local/slow/b")]);
   assert.equal(slow.max, 2, "une requête ordinaire n'attend pas");
-});
-
-test("un serveur qui renvoie ce qu'il reçoit ne fait pas sortir les secrets", async () => {
-  const res = await call(svc("/x/{{KEY}}"), { method: "POST", headers: { "content-type": "application/json", "x-vault-body": "fill" }, body: '{"p":"{{LOGIN_PASS}}"}' });
-  const basic = await (await call(svc("/b"), { headers: { authorization: "Basic {{basic:USER:PASS}}" } })).text();
-  const text = (await res.text()) + basic;
-  assert.equal(seen.url, "/b");
-  for (const leak of ["s3cret-key", "mdp", Buffer.from("moi:mdp").toString("base64"), 'a\\"b', encodeURIComponent('a"b\\c&d=e')]) {
-    assert.ok(!text.includes(leak), `fuite dans la réponse : ${leak}`);
-  }
-  assert.match(text, /\{\{KEY\}\}/);
-  assert.equal(res.headers.get("x-echo-url"), "/x/{{KEY}}");
-});
-
-test("sans x-vault-body, le corps passe tel quel (une conversation envoyée au modèle)", async () => {
-  const body = '{"messages":[{"content":"écris {{NAME}} ou {{KEY}} là où va un secret"}]}';
-  const res = await call(svc("/v1/chat"), { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer {{KEY}}" }, body });
-  assert.equal(res.status, 200);
-  assert.equal(seen.body, body);
-});
-
-test("un secret dans le corps obéit aux mêmes règles : serveurs et lecture seule", async () => {
-  const post = (body) => call(svc("/login"), { method: "POST", headers: { "content-type": "application/json", "x-vault-body": "fill" }, body });
-  assert.equal((await post('{"p":"{{USER}}"}')).status, 403);
-  assert.equal((await post('{"p":"{{ELSEWHERE}}"}')).status, 403);
-});
-
-test("un secret ne part que vers ses serveurs", async () => {
-  const res = await call(svc("/"), { headers: { authorization: "Bearer {{ELSEWHERE}}" } });
-  assert.equal(res.status, 403);
-  assert.match(await res.text(), /n'a pas le droit d'aller/);
-});
-
-test("un secret en lecture seule refuse une écriture", async () => {
-  assert.equal((await call(svc("/x"), { method: "PUT", body: "x", headers: { authorization: "Basic {{basic:USER:PASS}}" } })).status, 403);
-  assert.equal((await call(svc("/x"), { method: "DELETE", headers: { authorization: "Basic {{basic:USER:PASS}}" } })).status, 403);
-});
-
-test("un secret inconnu est signalé, une adresse privée sans secret est refusée", async () => {
-  assert.equal((await call(svc("/"), { headers: { authorization: "Bearer {{NOPE}}" } })).status, 400);
-  assert.equal((await call(svc("/"))).status, 403);
 });
 
 test("la liste des secrets ne montre jamais les valeurs", async () => {
   const text = await (await call("/_vault/secrets")).text();
   assert.match(text, /"KEY"/);
-  assert.doesNotMatch(text, /s3cret-key|mdp|tg-token/);
+  assert.match(text, /"MODEL_KEY"[\s\S]*passerelle du modèle/);
+  assert.doesNotMatch(text, /s3cret-key|mdp|tg-token|model-s3cret/);
 });
 
 test("un client qui coupe brutalement un CONNECT ne fait pas tomber le coffre", async () => {
@@ -212,15 +163,6 @@ test("un client qui coupe brutalement un CONNECT ne fait pas tomber le coffre", 
   assert.equal((await call("/_vault/secrets")).status, 200);
 });
 
-test("une demande mal formée est refusée", async () => {
-  const ask = (body) => call("/_vault/request", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  assert.equal((await ask({ secrets: [{ name: "minuscule" }], hosts: ["a.example.com"], purpose: "x" })).status, 400);
-  assert.equal((await ask({ secrets: [{ name: "OK_NAME" }], hosts: ["*"], purpose: "x" })).status, 400);
-  assert.equal((await ask({ secrets: [{ name: "OK_NAME" }], hosts: ["*.com"], purpose: "x" })).status, 400);
-  assert.equal((await ask({ secrets: [{ name: "OK_NAME" }], hosts: ["a.example.com"] })).status, 400);
-  assert.equal((await ask({ secrets: [{ name: "TELEGRAM_TOKEN" }], hosts: ["a.example.com"], purpose: "x" })).status, 400);
-});
-
 test("passerelle du modèle : le coffre envoie au serveur du .dot, avec la clé à la place du leurre", async () => {
   const r = await call("/model/local/chat/completions", { method: "POST", headers: { authorization: "Bearer dot-vault", "content-type": "application/json" }, body: '{"messages":[{"content":"{{MODEL_KEY}}"}]}' });
   assert.equal(r.status, 200);
@@ -234,13 +176,6 @@ test("passerelle du modèle : le coffre envoie au serveur du .dot, avec la clé 
   assert.equal((await call("/model/inconnu/models")).status, 404);
 });
 
-test("les clés des passerelles ne se placent pas dans le relais", async () => {
-  const r = await call(svc("/v1"), { headers: { authorization: "Bearer {{MODEL_KEY}}" } });
-  assert.equal(r.status, 403);
-  assert.match(await r.text(), /ne sert qu'à la passerelle du modèle/);
-  assert.equal((await call(`/http/127.0.0.1:${telegramPort}/bot{{TELEGRAM_TOKEN}}/getMe`)).status, 403);
-});
-
 // La lecture des messages par le dot, à travers la passerelle Telegram du coffre.
 const poll = async () => (await call(`/telegram/getUpdates`, { method: "POST", body: "{}" })).json();
 const fromOwner = (id, text) => ({ update_id: id, message: { message_id: 100 + id, chat: { id: OWNER, type: "private" }, from: { id: OWNER }, text } });
@@ -250,21 +185,39 @@ const answer = async (text) => {
   const { pending } = await admin("/pending");
   return admin("/answer", { method: "POST", body: JSON.stringify({ id: pending.id, text }) });
 };
-const request = (path, body) => call(`/_vault/${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+// Une demande de secrets vient d'une app : le dot l'écrit et la met en service, le relecteur (faux
+// modèle) est favorable, et le coffre ouvre la demande pour ses nouveaux secrets.
+let appSeq = 0;
+async function demand(secrets) {
+  const name = `essai-${++appSeq}`;
+  const at = join(dir, "state", "apps", name);
+  mkdirSync(at, { recursive: true });
+  writeFileSync(join(at, "server.js"), "// rien\n");
+  writeFileSync(join(at, "app.yaml"), `name: ${name}\ndescription: Une app de test.\nfunctions:\n  lire: Lit.\nsecrets:\n${Object.entries(secrets).map(([k, v]) => `  ${k}: ${v}`).join("\n")}\nhosts: [ "api.example.com:443" ]\nrun: [ "node", "server.js" ]\n`);
+  const r = await call("/_vault/app", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name }) });
+  assert.equal(r.status, 202, await r.text());
+  for (let i = 0; i < 50; i += 1) {
+    const a = (await (await call("/_vault/apps")).json()).apps.find((x) => x.name === name);
+    if (a && a.status !== "relecture") return name;
+    await new Promise((res) => setTimeout(res, 100));
+  }
+  throw new Error("relecture trop longue");
+}
 
 test("demande de secret : Telegram prévient sans rien demander, la réponse vient de la machine", async () => {
-  const res = await request("request", { secrets: [{ name: "NEW_USER", label: "Identifiant" }, { name: "NEW_PASS", label: "Mot de passe" }], hosts: ["api.example.com"], readOnly: true, purpose: "test" });
-  assert.equal(res.status, 202);
-  const notice = sent.at(-1);
-  assert.match(notice, /api\.example\.com/);
-  assert.match(notice, /Identifiant \(NEW_USER\)/);
-  assert.match(notice, /Mot de passe \(NEW_PASS\)/);
+  const before0 = sent.length;
+  const app = await demand({ NEW_USER: "Identifiant", NEW_PASS: "Mot de passe" });
+  const notice = sent.slice(before0).join("\n");
+  assert.match(notice, new RegExp(`l'app « ${app} »`));
+  assert.match(notice, /remplis NEW_USER/);
   assert.match(notice, /\.\/dot @test secret/, "la notification dit quelle commande lancer");
   assert.match(notice, /\/home\/moi\/dots\/test\/test\.dot/, "et où est le fichier");
-  assert.match(notice, /NEW_USER: { value: "", hosts: \[ api\.example\.com \], readOnly: true }  # Identifiant/, "avec la ligne à coller");
+  assert.match(readFileSync(CONFIG, "utf8"), new RegExp(`NEW_USER: \\{ value: "", app: ${app} \\},? # Identifiant`), "la ligne est déjà dans le fichier");
+  assert.equal((await admin("/pending")).pending.app, app);
 
-  // Une deuxième demande en même temps est refusée.
-  assert.equal((await request("request", { secrets: ["OTHER"], hosts: ["a.example.com"], purpose: "x" })).status, 409);
+  // Une deuxième app pendant ce temps : sa ligne est ajoutée, la demande en cours reste la première.
+  await demand({ OTHER: "x" });
+  assert.equal((await admin("/pending")).pending.name, "NEW_USER");
 
   const before = sent.length;
   assert.equal((await answer("alice")).pending.name, "NEW_PASS");
@@ -275,8 +228,8 @@ test("demande de secret : Telegram prévient sans rien demander, la réponse vie
   const saved = secretsNow();
   assert.equal(saved.NEW_USER.value, "alice");
   assert.equal(saved.NEW_PASS.value, "p4ss");
-  assert.deepEqual(saved.NEW_PASS.hosts, ["api.example.com"]);
-  assert.equal(saved.NEW_PASS.readOnly, true);
+  assert.equal(saved.NEW_PASS.app, app, "rattaché à son app");
+  assert.equal(saved.NEW_PASS.hosts, undefined);
   assert.match(sent.at(-1), /Enregistré/);
   assert.doesNotMatch(sent.join("\n"), /alice|p4ss/, "aucune valeur ne passe par Telegram");
   const notes = readdirSync(INBOX).map((f) => readFileSync(join(INBOX, f), "utf8")).join("\n");
@@ -285,7 +238,7 @@ test("demande de secret : Telegram prévient sans rien demander, la réponse vie
 });
 
 test("pendant une demande, la conversation Telegram reste au dot, intacte", async () => {
-  await request("request", { secrets: ["CONV_TEST"], hosts: ["a.example.com"], purpose: "x" });
+  await demand({ CONV_TEST: "x" });
   updates = [fromOwner(1, "attends, c'est pour quoi ?"), fromOwner(2, "/plan"), fromOwner(3, "/mon_skill@mon_bot")];
   const texts = (await poll()).result.map((u) => u.message?.text);
   assert.deepEqual(texts, ["attends, c'est pour quoi ?", "/plan", "/mon_skill@mon_bot"]);
@@ -300,35 +253,15 @@ test("hors demande, les messages arrivent normalement au dot", async () => {
 });
 
 test("/annuler annule la demande sans rien enregistrer", async () => {
-  await request("request", { secrets: ["CANCELLED"], hosts: ["a.example.com"], purpose: "x" });
+  await demand({ CANCELLED: "x" });
   assert.match((await answer("/annuler")).message, /annulée/);
   await new Promise((r) => setTimeout(r, 200));
-  assert.equal(secretsNow().CANCELLED, undefined);
+  assert.equal(secretsNow().CANCELLED.value, "", "la ligne reste vide : la personne peut encore la remplir");
   assert.match(sent.at(-1), /annulée/);
 });
 
-test("élargir un secret : oui ajoute le serveur", async () => {
-  const res = await request("extend", { secrets: ["KEY"], hosts: ["api.example.com"], purpose: "autre serveur du service" });
-  assert.equal(res.status, 202);
-  assert.match(sent.at(-1), /élargir/);
-  assert.match(sent.at(-1), /api\.example\.com/);
-  assert.match((await answer("peut-être")).message, /oui ou non/);
-  await answer("oui");
-  await new Promise((r) => setTimeout(r, 200));
-  assert.deepEqual(secretsNow().KEY.hosts, [`127.0.0.1:${servicePort}`, "api.example.com"]);
-  assert.match(sent.at(-1), /élargi/);
-});
-
-test("élargir un secret inconnu est refusé ; non n'ajoute rien", async () => {
-  assert.equal((await request("extend", { secrets: ["NOPE"], hosts: ["a.example.com"], purpose: "x" })).status, 400);
-  await request("extend", { secrets: ["USER"], hosts: ["b.example.com"], purpose: "x" });
-  await answer("non");
-  await new Promise((r) => setTimeout(r, 200));
-  assert.ok(!secretsNow().USER.hosts.includes("b.example.com"));
-});
-
 test("une demande en cours survit à un redémarrage du coffre", async () => {
-  await request("request", { secrets: ["PERSIST_A", "PERSIST_B"], hosts: ["a.example.com"], purpose: "redémarrage" });
+  await demand({ PERSIST_A: "A", PERSIST_B: "B" });
   await answer("valeur-a");
   assert.equal(readVault(CONFIG)._pending.index, 1);
   // Redémarrage : nouveau coffre sur le même fichier.
@@ -353,12 +286,9 @@ const byHand = (secrets) => patchVault(CONFIG, { secrets });
 const settle = () => new Promise((r) => setTimeout(r, 400));
 
 test("une demande remplie à la main dans le fichier se termine toute seule", async () => {
-  await request("request", { secrets: [{ name: "HAND_A", label: "A" }], hosts: ["a.example.com"], purpose: "à la main" });
-  byHand({ HAND_A: { value: "", hosts: ["a.example.com"], readOnly: true } });
-  await settle();
-  assert.equal((await admin("/pending")).pending?.name, "HAND_A", "une ligne collée mais pas remplie ne compte pas");
-  assert.equal((await call(svc("/"), { headers: { authorization: "Bearer {{HAND_A}}" } })).status, 400);
-  byHand({ HAND_A: { value: "écrit-à-la-main", hosts: ["a.example.com"], readOnly: true } });
+  const app = await demand({ HAND_A: "A" });
+  assert.equal((await admin("/pending")).pending?.name, "HAND_A", "une ligne ajoutée mais pas remplie ne compte pas");
+  byHand({ HAND_A: { value: "écrit-à-la-main", app } });
   await settle();
   assert.equal((await admin("/pending")).pending, null);
   assert.equal(secretsNow().HAND_A.value, "écrit-à-la-main");
@@ -369,8 +299,8 @@ test("une demande remplie à la main dans le fichier se termine toute seule", as
 });
 
 test("moitié à la main, moitié depuis la machine : la machine ne redemande pas ce qui est écrit", async () => {
-  await request("request", { secrets: [{ name: "MIX_A", label: "A" }, { name: "MIX_B", label: "B" }, { name: "MIX_C", label: "C" }], hosts: ["a.example.com"], purpose: "mixte" });
-  byHand({ MIX_B: { value: "b-main", hosts: ["a.example.com"] } });
+  const app = await demand({ MIX_A: "A", MIX_B: "B", MIX_C: "C" });
+  byHand({ MIX_B: { value: "b-main", app } });
   await settle();
   assert.equal((await answer("a-machine")).pending.name, "MIX_C", "MIX_B est sauté");
   await answer("c-machine");
@@ -379,18 +309,9 @@ test("moitié à la main, moitié depuis la machine : la machine ne redemande pa
   assert.deepEqual([saved.MIX_A.value, saved.MIX_B.value, saved.MIX_C.value], ["a-machine", "b-main", "c-machine"]);
 });
 
-test("élargir à la main : la demande se termine quand les serveurs sont dans hosts", async () => {
-  await request("extend", { secrets: ["HAND_A"], hosts: ["b.example.com"], purpose: "ailleurs" });
-  assert.match(sent.at(-1), /HAND_A: { …, hosts: \[ a\.example\.com, b\.example\.com \] }/);
-  byHand({ HAND_A: { value: "écrit-à-la-main", hosts: ["a.example.com", "b.example.com"], readOnly: true } });
-  await settle();
-  assert.equal((await admin("/pending")).pending, null);
-  assert.match(sent.at(-1), /Accès élargi \(dans le fichier\)/);
-});
-
 test("un secret ajouté à la main n'est jamais retiré par le coffre", async () => {
-  byHand({ ADDED: { value: "ajouté", hosts: ["a.example.com"] } });
-  await request("request", { secrets: ["SAVE_TRIGGER"], hosts: ["a.example.com"], purpose: "x" }); // le coffre écrit sa demande
+  byHand({ ADDED: { value: "ajouté", app: "autre" } });
+  await demand({ SAVE_TRIGGER: "x" }); // le coffre écrit sa demande
   await answer("/annuler");
   await settle();
   assert.equal(secretsNow().ADDED.value, "ajouté");
@@ -401,14 +322,14 @@ test("un fichier mal formé : le coffre garde la version précédente et prévie
   writeFileSync(CONFIG, good.replace("\nvault:", "\nvault: [cassé"));
   await settle();
   assert.match(sent.at(-1), /ne peut pas relire \/home\/moi\/dots\/test\/test\.dot/);
-  await call(svc("/v1"), { headers: { authorization: "Bearer {{KEY}}" } }).then((r) => r.text());
-  assert.equal(seen.auth, "Bearer s3cret-key", "les secrets marchent toujours");
+  await call("/model/local/v", { headers: { authorization: "Bearer dot-vault" } }).then((r) => r.text());
+  assert.equal(seen.auth, "Bearer model-s3cret", "les secrets marchent toujours");
   writeFileSync(CONFIG, good);
   await settle();
 });
 
 test("depuis la machine : la demande se lit sans valeur, la réponse va directement au coffre", async () => {
-  await call("/_vault/request", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ secrets: [{ name: "LOCAL_A", label: "Identifiant" }, { name: "LOCAL_B", label: "Mot de passe" }], hosts: ["a.example.com"], purpose: "local" }) });
+  await demand({ LOCAL_A: "Identifiant", LOCAL_B: "Mot de passe" });
   const first = (await admin("/pending")).pending;
   assert.equal(first.name, "LOCAL_A");
   assert.equal(first.step, "1/2");
@@ -500,13 +421,14 @@ test("apps : mise en service par le cadre, accord en remplissant le secret, port
   assert.ok(readFileSync(join(dir, ".apps", "demo", "src", "server.js")), "une copie figée, hors de portée du dot");
 
   const outils = (path, token = "jeton-outils") => call(`/_vault/outils/${path}`, { headers: { "x-outils-token": token } });
+  const demoActive = async () => (await (await outils("apps")).json()).apps.filter((a) => a.name === "demo");
   assert.equal((await outils("apps", "faux")).status, 403, "la porte de dot-outils demande son jeton");
-  assert.deepEqual((await (await outils("apps")).json()).apps, [], "pas active tant que le secret n'est pas rempli");
+  assert.deepEqual(await demoActive(), [], "pas active tant que le secret n'est pas rempli");
 
   // La personne remplit le secret et le rattache à l'app : c'est l'accord.
   patchVault(CONFIG, { secrets: { DEMO_KEY: { value: "demo-s3cret", app: "demo" } } });
   await settle();
-  const active = (await (await outils("apps")).json()).apps;
+  const active = await demoActive();
   assert.deepEqual(active.map((a) => [a.name, a.status, a.run]), [["demo", "active", ["node", "server.js"]]]);
   assert.equal(await (await outils("secret?app=demo&name=DEMO_KEY")).text(), "demo-s3cret");
   patchVault(CONFIG, { secrets: { DEMO_KEY: { value: "demo-s3cret", app: ["agenda", "demo"] } } });
@@ -517,10 +439,8 @@ test("apps : mise en service par le cadre, accord en remplissant le secret, port
   const listed = await (await call("/_vault/apps")).json();
   assert.doesNotMatch(JSON.stringify(listed), /demo-s3cret/, "le dot voit l'état de ses apps, jamais les valeurs");
 
-  // Le dot ne place pas le secret d'une app lui-même.
-  const relay = await call(svc("/v1"), { headers: { authorization: "Bearer {{DEMO_KEY}}" } });
-  assert.equal(relay.status, 403);
-  assert.match(await relay.text(), /ne sert qu'aux apps « agenda », « demo »/);
+  // Le dot sait à quoi sert le secret, jamais sa valeur.
+  assert.match(await (await call("/_vault/secrets")).text(), /"DEMO_KEY"[\s\S]*app agenda, demo/);
 
   // Au proxy : l'app sort avec son identité, vers ses serveurs seulement.
   const connect = (target, user, pass) =>
@@ -549,6 +469,6 @@ test("apps : mise en service par le cadre, accord en remplissant le secret, port
 
   // La personne coupe l'app depuis sa machine.
   assert.match((await admin("/apps/remove", { method: "POST", body: JSON.stringify({ name: "demo" }) })).message, /coupée/);
-  assert.deepEqual((await (await outils("apps")).json()).apps, []);
+  assert.deepEqual(await demoActive(), []);
   assert.equal(await state(), undefined);
 });

@@ -167,10 +167,11 @@ model:
           contextWindow: 131072
           maxTokens: 32768
 
-# Les secrets : lus par le coffre seul. hosts : les seuls serveurs où chacun a le droit d'aller.
+# Les secrets : lus par le coffre seul. Le dot n'en manipule aucun : la clé du modèle sert à sa
+# passerelle, les autres aux apps du dot (app: <nom>), qui te les demandent à leur mise en service.
 vault:
   secrets:
-    MODEL_KEY: { value: "", hosts: [host.docker.internal:8080] }
+    MODEL_KEY: { value: "" }
   allow: []
 `;
 

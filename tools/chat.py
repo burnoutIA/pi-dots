@@ -65,17 +65,12 @@ def pending():
 
 def answer_secret(request) -> None:
     """Pose la question à la personne et remet la réponse au coffre. La valeur ne s'affiche pas."""
-    if request["type"] == "extend":
-        say(f"\n🔐 Le dot demande d'élargir un accès : {', '.join(request['names'])} → en plus {', '.join(request['hosts'])}")
+    if request["step"].startswith("1/"):
+        say(f"\n🔐 Les secrets de l'app « {request.get('app')} ». Ta réponse va au coffre, pas au dot.")
         say(f"   Pour : {request['purpose']}")
-        text = input("   oui / non (ou /annuler) : ").strip()
-    else:
-        if request["step"].startswith("1/"):
-            say(f"\n🔐 Le dot demande un accès. Ta réponse va au coffre, pas au dot.")
-            say(f"   Pour : {request['purpose']}")
-            say(f"   Envoyé uniquement à : {', '.join(request['hosts'])}" + (" · lecture seule" if request.get("readOnly") else " · lecture et écriture"))
-        replaces = " (remplace la valeur enregistrée)" if request.get("replaces") else ""
-        text = getpass.getpass(f"   {request['step']} · {request['label']} ({request['name']}){replaces} — valeur, ou /annuler : ")
+        say(f"   Seule cette app les recevra (avis du relecteur : ./dot apps).")
+    replaces = " (remplace la valeur enregistrée)" if request.get("replaces") else ""
+    text = getpass.getpass(f"   {request['step']} · {request['label']} ({request['name']}){replaces} — valeur, ou /annuler : ")
     result = vault("POST", "/answer", {"id": request["id"], "text": text})
     say(f"   {result.get('message', 'Le coffre ne répond pas.')}")
 

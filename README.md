@@ -44,7 +44,7 @@ model:
 # Les secrets : lus et mis à jour par le coffre seul.
 vault:
   secrets:
-    MODEL_KEY: { value: "sk-…", hosts: [host.docker.internal:8080] }
+    MODEL_KEY: { value: "sk-…" }
   allow: []
 ```
 
@@ -121,7 +121,7 @@ Toutes les commandes d'un dot acceptent, en premier argument :
 | `./dot ask "…"` | une question, la réponse s'affiche |
 | `./dot send fichier "…"` | lui déposer un fichier |
 | `./dot livrables` | ce qu'il a produit pour toi |
-| `./dot secret` | répondre à une demande de secret du coffre |
+| `./dot secret` | remplir les secrets d'une app, depuis ta machine |
 | `./dot apps` | les apps du dot, leur état et l'avis du relecteur ; `./dot apps couper <nom>` en arrête une |
 | `./dot quarantaine` | décider de ce que le coffre a mis de côté après un contenu suspect |
 | `./dot veilleur install` | le veilleur : allumer / éteindre les dots depuis Telegram (voir plus bas) |
@@ -218,32 +218,27 @@ Un dot créé ou supprimé est pris en compte dans la minute. Pour chaque dot, i
 Le dot n'a **aucun accès direct au réseau**. Il vit sur un réseau interne où il ne voit qu'un seul autre conteneur : `dot-vault`, le coffre.
 
 - **Internet** passe par le coffre, qui sert de proxy. pi, `curl`, `git`, `pip`, `npm`, `apt`, Node et le navigateur l'utilisent déjà.
-- **Réseau local et machine hôte** : refusés, sauf les adresses listées dans `allow` et les serveurs nommés par un secret.
-- **Secrets** : le dot ne connaît que leurs noms. Il écrit `{{NOM}}` dans ses requêtes, envoyées par `http://dot-vault:8080/https/<serveur>/…`, et le coffre met la vraie valeur au passage.
-- **Le modèle et Telegram** ont chacun leur passerelle (`/model/…`, `/telegram/…`) : le coffre y ajoute lui-même la clé du modèle et le jeton du bot. Le dot ne peut pas placer ces deux secrets dans une requête.
+- **Réseau local et machine hôte** : refusés, sauf les adresses listées dans `allow`.
+- **Secrets** : le dot n'en manipule aucun, même par son nom. Le modèle et Telegram ont chacun leur passerelle (`/model/…`, `/telegram/…`), où le coffre ajoute lui-même la clé du modèle et le jeton du bot. Tout autre service à secret passe par une **app** (plus bas).
 
 ### Les secrets : une liste nom → valeur (le nœud `vault` du fichier `.dot`)
 
 ```yaml
 vault:
   secrets:
-    MODEL_KEY:        { value: "sk-…",     hosts: [host.docker.internal:8080] }
-    TELEGRAM_TOKEN:   { value: "123456:…", hosts: [api.telegram.org] }
-    SERVICE_USER:     { value: "moi@…",    hosts: ["*.example.com"], readOnly: true }
-    SERVICE_PASSWORD: { value: "…",        hosts: ["*.example.com"], readOnly: true }
+    MODEL_KEY:        { value: "sk-…" }                    # la clé que nomme apiKey dans model
+    TELEGRAM_TOKEN:   { value: "123456:…" }
+    SERVICE_USER:     { app: factures, value: "moi@…" }    # Identifiant du compte fournisseur
+    SERVICE_PASSWORD: { app: factures, value: "…" }
   allow: []
 ```
 
 | Champ | Rôle |
 |---|---|
 | `value` | la valeur (ou `oauth` : `clientId`, `clientSecret`, `refreshToken`, `tokenUrl`, pour un jeton que le coffre renouvelle lui-même) |
-| `hosts` | **obligatoire** : les seuls serveurs vers lesquels ce secret peut partir. Sans ça, le dot pourrait l'envoyer n'importe où |
-| `readOnly` | facultatif : une requête qui porte ce secret ne peut que lire (`GET`, `HEAD`, `OPTIONS`, `PROPFIND`, `REPORT`) |
-| `app` | le secret appartient à une app du dot (voir plus bas), ou à plusieurs (`app: [mail, agenda]`) : seules elles le reçoivent, et `hosts` n'a pas lieu d'être |
+| `app` | l'app du dot à laquelle appartient ce secret, ou plusieurs (`app: [mail, agenda]`) : seules elles le reçoivent |
 
-Dans une requête du dot : `Authorization: Bearer {{SERVICE_KEY}}`, ou `Authorization: Basic {{basic:SERVICE_USER:SERVICE_PASSWORD}}`. Les marqueurs marchent aussi dans l'adresse. La clé du modèle (celle que nomme `apiKey`) et `TELEGRAM_TOKEN` n'y servent pas : leurs passerelles s'en chargent.
-
-Les mails (IMAP) ne sont pas du web : le coffre les lit lui-même, en lecture seule (`POST http://dot-vault:8080/_vault/mail`), avec un identifiant et un mot de passe donnés en `{{NOM}}`. Il ouvre les dossiers en consultation et ne marque rien comme lu.
+Un secret sans `app` ne sert qu'aux passerelles (la clé du modèle, le jeton Telegram). Les anciens champs `hosts` et `readOnly` sont ignorés : une app ne joint que les serveurs de son manifeste, et ce qu'elle fait est relu.
 
 ### Les apps : un service à secret, sans que le dot touche au secret
 
@@ -251,36 +246,17 @@ Pour un service qui demande un mot de passe ou une clé, le dot écrit une **app
 
 - **Le dot la propose** : il écrit son code et son manifeste (ce qu'elle fait, ses fonctions, ses secrets, les serveurs qu'elle joint), puis demande sa mise en service. Le coffre vérifie qu'elle reste lisible : du code source seulement, `DOT_APP_MAX_CHARS` au plus, des dépendances à versions exactes. Il en garde une copie figée, hors de portée du dot.
 - **Un relecteur l'examine** : le modèle du dot (ou `DOT_REVIEW_MODEL`), dans un contexte neuf et sans aucun outil. Il suit chaque secret dans le code, vérifie que l'app fait ce qu'elle annonce et rien d'autre, et juge ses dépendances : leurs vulnérabilités connues (base publique OSV) et leur provenance (un paquet tout récent ou peu utilisé est suspect). Un avis défavorable arrête tout ; le dot reçoit les raisons.
-- **Tu es prévenu** (Telegram), avec ce que fait l'app et l'avis du relecteur. Le coffre a ajouté dans `vault.secrets` une ligne vide par secret, avec un commentaire qui dit quoi y mettre.
-- **Tu donnes ton accord en remplissant ces secrets** sur ta machine, jamais par Telegram. L'app démarre alors, et ses fonctions arrivent chez le dot sans redémarrage. Sans réponse, rien ne se passe.
+- **Tu es prévenu** (Telegram, et `./dot chat`), avec ce que fait l'app et l'avis du relecteur. Le coffre a ajouté dans `vault.secrets` une ligne vide par secret, avec un commentaire qui dit quoi y mettre.
+- **Tu donnes ton accord en remplissant ces secrets**, toujours depuis ta machine, au choix :
+  - avec `./dot secret` (ou `/secret` dans le chat) : ta saisie ne s'affiche pas et va **directement au coffre**, par une porte qui n'écoute qu'à l'intérieur de son conteneur. Le dot ne peut pas la joindre, et la valeur ne passe jamais par `state/`. `/annuler` refuse ;
+  - ou dans le fichier `.dot`, en remplissant `value` sur les lignes ajoutées. Le coffre relit le fichier dès qu'il change.
+
+  Jamais par Telegram : cette conversation est celle du dot, il la lit. Pour un secret qui existe déjà (le même mot de passe pour deux apps), ajoute seulement l'app à son `app`. L'app démarre quand tout est rempli, et ses fonctions arrivent chez le dot sans redémarrage. Sans réponse, rien ne se passe.
 - **Une modification par le dot** est relue à son tour ; l'ancienne version tourne jusqu'à un avis favorable. Tu es prévenu de ce qui a changé.
 - **Chaque jour**, les dépendances des apps en service sont revérifiées dans OSV : une vulnérabilité publiée depuis t'est signalée.
 - **`./dot apps`** montre tes apps, leur état et l'avis du relecteur ; `./dot apps couper <nom>` en arrête une.
 - **Des apps livrées** : `mail` lit une boîte mail (IMAP), mails décodés ; `agenda` lit un agenda (CalDAV), récurrences comprises. Toutes deux en lecture seule. Le dot les installe pour ton compte (une app par compte) ; tu rattaches leurs secrets.
-- **Un secret rattaché à une app ne sert plus qu'à elle** : le dot ne peut plus l'utiliser dans ses propres requêtes. Si le même mot de passe sert aussi à autre chose (un agenda chez le même fournisseur, par exemple), ne le rattache que quand cet usage aura lui aussi son app.
 - **Pendant qu'elle tourne**, elle ne reçoit que ses secrets, ne joint que ses serveurs, et ses réponses au dot sont masquées. Une modification de son code par le dot n'a d'effet qu'après une nouvelle demande.
-
-### Ajouter un secret : c'est le dot qui le demande
-
-Tu n'as pas à éditer le nœud `vault` toi-même. Quand il manque un secret au dot pour faire ce que tu lui demandes, il le demande au coffre (outil `secret`) :
-
-1. Le coffre, et non l'IA, te prévient : sur Telegram s'il est configuré, et dans `./dot chat`. Il te dit à quoi servira le secret, vers quels serveurs il pourra partir, en lecture seule ou non.
-2. Tu réponds **toujours depuis ta machine**, au choix :
-   - avec `./dot secret` (ou `/secret` dans le chat) : ta saisie ne s'affiche pas et va **directement au coffre**, par une porte qui n'écoute qu'à l'intérieur de son conteneur. Le dot ne peut pas la joindre, et la valeur ne passe jamais par `state/`. `/annuler` refuse ;
-   - ou en écrivant dans le fichier `.dot` : le message du coffre donne son emplacement et la ligne à coller sous `vault` → `secrets`, prête à remplir (`ICLOUD_MAIL: { value: "", hosts: [ imap.mail.me.com:993 ], readOnly: true }`). Le coffre relit le fichier dès qu'il change, et la demande se termine quand la valeur est remplie.
-   Jamais par Telegram : cette conversation est celle du dot, il la lit. Elle reste donc libre pendant une demande.
-3. Le coffre enregistre, te le confirme (aussi sur Telegram) et prévient le dot. Il n'y a rien à redémarrer.
-
-Pour qu'un secret existant serve aussi vers un autre serveur, le dot demande un **élargissement** : tu réponds oui ou non.
-
-Une demande à la fois ; elle survit à un redémarrage du coffre et expire au bout de 30 minutes.
-
-**Modifier le nœud `vault` à la main** marche à tout moment, coffre allumé : il relit le fichier dès qu'il change, sans redémarrage. Il n'écrit lui-même que ce qu'il change, et ne retire jamais un secret que tu as ajouté. Si le fichier est mal formé, il garde la version précédente et te prévient. Une ligne dont `value` est vide n'est pas encore un secret.
-
-**Limites** :
-- un service qui exige une autorisation dans un navigateur (OAuth) ne se configure pas ainsi : son secret s'ajoute à la main dans le nœud `vault` du fichier `.dot` ;
-- le jeton Telegram (c'est le canal lui-même) se change à la main, dans le nœud `vault` ;
-- ce que le coffre ne protège pas : ce que le dot voit ou fait avec ses accès. Donne-lui des comptes et des droits à sa mesure (lecture seule quand c'est possible, son propre compte git…).
 
 ## Ce qu'il y a dans l'environnement
 

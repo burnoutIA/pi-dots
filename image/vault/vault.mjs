@@ -1,22 +1,16 @@
 // dot-vault — la seule porte de sortie du dot, et le seul endroit où vivent ses secrets.
 //
-// Les secrets sont une liste nom → valeur (le nœud vault du fichier .dot), chacun avec les serveurs où il a le
-// droit d'aller. Le dot ne connaît que les noms. Il écrit {{NOM}} là où il faut le secret, et
-// envoie sa requête par le coffre, qui remplace au passage :
+// Les secrets sont une liste nom → valeur (le nœud vault du fichier .dot). Le dot ne les manipule
+// jamais, même par leur nom : chacun sert à une passerelle ou à une app (voir docs/secrets-apps.md).
 //
-//   http://dot-vault:8080/https/api.example.com/…     relais vers https://api.example.com/…
-//   Authorization: Basic {{basic:SERVICE_USER:SERVICE_PASSWORD}}
-//   Authorization: Bearer {{MODEL_KEY}}
+//   http://dot-vault:8080/model/<fournisseur>/…   le modèle : le coffre ajoute la clé
+//   http://dot-vault:8080/telegram/<méthode>      Telegram : le coffre ajoute le jeton du bot
+//   les apps (dot-outils)                         un service à secret : l'app le détient, le dot
+//                                                 n'en reçoit que les résultats
 //
-// Le remplacement se fait dans l'adresse, les en-têtes et un corps texte, et seulement si le serveur
-// visé est dans les `hosts` du secret ; un secret `readOnly` n'accompagne que des lectures. Dans la
-// réponse, les valeurs utilisées redeviennent {{NOM}} : un serveur qui renvoie ce qu'il reçoit (une
-// erreur qui cite l'adresse, un écho) ne les fait pas sortir.
-//
-// Quand il manque un secret, le dot le demande (POST /_vault/request). Le coffre prévient la
-// personne sur Telegram, mais elle répond toujours depuis sa machine (./dot secret), par une porte
-// que le dot ne peut pas joindre : la conversation Telegram reste au dot, et une valeur ne passe
-// jamais par elle. Le coffre enregistre, puis prévient le dot par sa boîte de dépôt.
+// Une app est relue avant sa mise en service ; ses secrets sont donnés par la personne, depuis sa
+// machine (./dot secret, ou dans le fichier), par une porte que le dot ne peut pas joindre : la
+// conversation Telegram reste au dot, et une valeur ne passe jamais par elle.
 //
 // Le reste du trafic (HTTPS_PROXY) passe par le proxy sortant : internet ouvert, adresses privées
 // refusées sauf celles de `allow`.
@@ -30,7 +24,6 @@ import net from "node:net";
 import { dirname, join } from "node:path";
 import { Transform } from "node:stream";
 import { modelProviders, patchVault, readModel, readVault } from "../dotfile.mjs";
-import { readMail } from "./imap.mjs";
 import { createGate } from "./gate.mjs";
 import { createQuarantine } from "./quarantine.mjs";
 import { createGuard } from "./guard.mjs";
@@ -161,7 +154,7 @@ async function appNotice(app, verdict) {
       `Serveurs : ${app.hosts.join(", ") || "aucun"}\n` +
       `Avis du relecteur (favorable) : ${verdict.resume}\n` +
       (verdict.secrets.length ? `Ses secrets : ${verdict.secrets.map((s) => `${s.nom} → ${s.usage}`).join(" ; ")}\n` : "") +
-      `\nSi tu es d'accord, sur ta machine (jamais ici), dans ${fileLabel()} :\n` +
+      `\nSi tu es d'accord, sur ta machine (jamais ici) : ${SECRET_COMMAND}, ou dans ${fileLabel()} :\n` +
       [
         ...fresh.map((n) => `- remplis ${n} (ligne ajoutée, vide${usage(n) ? ` ; ${usage(n)}` : ""})`),
         ...existing.map((n) => `- ${n} existe déjà : ajoute app: ${appsOf(vault.secrets[n]).length ? `[${[...appsOf(vault.secrets[n]), app.name].join(", ")}]` : app.name}`),
@@ -222,6 +215,8 @@ async function runReview(name, hash) {
     }
   }
   if (result.missing.length) {
+    const fresh = result.missing.filter((n) => !filled(vault.secrets[n]));
+    startAppRequest(name, fresh.map((n) => ({ name: n, label: cand.manifest.secrets[n] })), `l'app « ${name} » : ${cand.manifest.description}`);
     await appNotice(result, verdict);
     tellDot(`app-${name}-${hash.slice(0, 8)}`, `La relecture de ton app « ${name} » est favorable. Elle démarrera quand la personne aura rempli ses secrets (${result.missing.join(", ")}) ; elle est prévenue. Mets le travail qui en dépend en attente.`);
   } else {
@@ -281,7 +276,6 @@ function parseVault() {
     if (!NAME.test(name)) throw new Error(`nom de secret invalide : ${name} (MAJUSCULES_ET_CHIFFRES)`);
     if (!secret || typeof secret !== "object") throw new Error(`secret ${name} : { value: "…", hosts: [ … ] } attendu`);
     if (secret.app !== undefined && (!appsOf(secret).length || appsOf(secret).some((a) => !/^[a-z][a-z0-9-]{0,39}$/.test(a)))) throw new Error(`secret ${name} : app « ${secret.app} » (le nom d'une app du dot, ou une liste : [mail, agenda])`);
-    if (secret.app === undefined && (!Array.isArray(secret.hosts) || !secret.hosts.length)) throw new Error(`secret ${name} : « hosts » manquant (où il a le droit d'aller)`);
     if (secret.app !== undefined) secret.hosts = []; // une app ne sort que vers les serveurs de son manifeste
     if (secret.oauth && !secret.oauth.tokenUrl) throw new Error(`secret ${name} : oauth.tokenUrl manquant (adresse de renouvellement du jeton)`);
   }
@@ -368,11 +362,6 @@ async function reload() {
 // La demande en cours a peut-être été faite à la main, dans le fichier.
 async function byHand(changed) {
   if (!pending) return;
-  if (pending.type === "extend") {
-    const done = pending.names.every((n) => pending.hosts.every((h) => vault.secrets[n]?.hosts?.map(String).map((x) => x.toLowerCase()).includes(h)));
-    if (done) await finish("saved", { byHand: true });
-    return;
-  }
   const wanted = pending.fields.map((f) => f.name);
   const hand = changed.filter((n) => wanted.includes(n));
   if (!hand.length) return;
@@ -395,7 +384,6 @@ function matches(pattern, host, port) {
   if (pHost.startsWith("*.")) return host.endsWith(pHost.slice(1)) && host.length > pHost.length - 1;
   return host === pHost;
 }
-const allowedFor = (secret, host, port) => secret.hosts.some((pattern) => matches(pattern, host, port));
 const isAllowed = (host, port) => vault.allow.some((pattern) => matches(pattern, host, port));
 
 // --- Jetons OAuth : renouvelés par le coffre, une minute avant leur expiration --------------------
@@ -424,55 +412,9 @@ async function oauthToken(name, secret) {
 
 async function valueOf(name) {
   const secret = vault.secrets[name];
-  if (!secret) throw Object.assign(new Error(`secret inconnu : ${name}. Demande-le avec POST /_vault/request.`), { status: 400 });
+  if (!secret) throw Object.assign(new Error(`secret inconnu : ${name}`), { status: 400 });
   if (!filled(secret)) throw Object.assign(new Error(`secret ${name} pas encore rempli par la personne`), { status: 400 });
   return secret.oauth ? oauthToken(name, secret) : String(secret.value ?? "");
-}
-
-// {{NOM}} et {{basic:USER:PASS}}, écrits tels quels ou encodés dans une adresse (%7B%7B…%7D%7D).
-const PLACEHOLDER = /(?:\{\{|%7B%7B)\s*([A-Za-z0-9_:]+?)\s*(?:\}\}|%7D%7D)/gi;
-
-// encode : pour un corps de requête, la valeur est échappée selon son format (JSON, formulaire).
-async function substitute(text, used, encode = (v) => v) {
-  const found = [...text.matchAll(PLACEHOLDER)];
-  if (!found.length) return text;
-  const values = [];
-  for (const match of found) {
-    const parts = match[1].split(":");
-    if (parts[0].toLowerCase() === "basic" && parts.length === 3) {
-      used.add(parts[1]).add(parts[2]);
-      const basic = Buffer.from(`${await valueOf(parts[1])}:${await valueOf(parts[2])}`).toString("base64");
-      (used.derived ??= new Map()).set(basic, `{{basic:${parts[1]}:${parts[2]}}}`);
-      values.push(encode(basic));
-    } else {
-      used.add(parts[0]);
-      values.push(encode(await valueOf(parts[0])));
-    }
-  }
-  let i = 0;
-  return text.replace(PLACEHOLDER, () => values[i++]);
-}
-
-// Corps texte où les marqueurs sont remplacés (un login en JSON, un formulaire). Les autres
-// (fichiers, binaire) passent tels quels, sans être lus en mémoire.
-const BODY_MAX = 1024 * 1024;
-function bodyEncoder(contentType = "") {
-  const type = contentType.split(";")[0].trim().toLowerCase();
-  if (type === "application/json" || type.endsWith("+json")) return (v) => JSON.stringify(v).slice(1, -1);
-  if (type === "application/x-www-form-urlencoded") return encodeURIComponent;
-  if (type.startsWith("text/")) return (v) => v;
-  return null;
-}
-
-async function readText(req) {
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > BODY_MAX) throw Object.assign(new Error(`corps trop gros pour y remplacer des secrets (plus de ${BODY_MAX} octets)`), { status: 413 });
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks).toString("utf8");
 }
 
 // --- Adresses privées -------------------------------------------------------------------------------
@@ -625,64 +567,6 @@ const gate = createGate({
   onHoldExpired: (role) => log("model.hold", { caller: role === "worker" ? "run" : "conversation", note: "appel trop long : sa place est rendue" }),
 });
 
-// Relais : /https/<serveur[:port]>/<chemin> — c'est là que les secrets sont remplacés.
-async function relay(req, res, scheme, rest, search) {
-  const [hostPort, ...path] = rest;
-  const target = new URL(`${scheme}://${hostPort}/${path.join("/")}${search}`);
-  const host = target.hostname.toLowerCase();
-  const port = Number(target.port || (scheme === "https" ? 443 : 80));
-  const used = new Set();
-
-  target.pathname = await substitute(target.pathname, used);
-  target.search = await substitute(target.search, used);
-  const headers = {};
-  for (const [name, value] of Object.entries(req.headers)) {
-    if (HOP.has(name)) continue;
-    headers[name] = Array.isArray(value) ? value : await substitute(String(value), used);
-  }
-  // Le corps n'est rempli que sur demande (en-tête x-vault-body: fill) : un appel au modèle transporte
-  // la conversation, où {{NOM}} apparaît comme du texte, et ne doit jamais recevoir de valeur.
-  delete headers["x-vault-body"];
-  delete headers["x-dot-role"];
-  let body;
-  const encode = req.headers["x-vault-body"] === "fill" ? bodyEncoder(req.headers["content-type"]) : null;
-  if (encode && !READ_METHODS.has(String(req.method).toUpperCase())) {
-    body = Buffer.from(await substitute(await readText(req), used, encode), "utf8");
-    headers["content-length"] = String(body.length);
-  }
-
-  const reserved = gatewayOnly();
-  for (const name of used) {
-    if (reserved.has(name)) {
-      throw Object.assign(new Error(reservedReason(name)), { status: 403, denied: true, secret: name });
-    }
-    const secret = vault.secrets[name];
-    if (!allowedFor(secret, host, port)) {
-      throw Object.assign(new Error(`le secret ${name} n'a pas le droit d'aller vers ${host}:${port} (autorisé : ${secret.hosts.join(", ")})`), { status: 403, denied: true, secret: name });
-    }
-    if (secret.readOnly && !READ_METHODS.has(String(req.method).toUpperCase())) {
-      throw Object.assign(new Error(`le secret ${name} est en lecture seule : ${req.method} refusé`), { status: 403, denied: true, secret: name });
-    }
-  }
-  // Un serveur privé (la machine hôte, le réseau local) est permis s'il est nommé par un secret utilisé.
-  const named = [...used].some((name) => vault.secrets[name].hosts.some((p) => !p.startsWith("*") && matches(p, host, port)));
-  const address = await resolveAllowed(host, port, named);
-  if (!used.size) log("net.out", { method: req.method, host, port, relay: true });
-  // Une réponse compressée ne se relit pas : on la demande en clair dès qu'un secret est parti.
-  if (used.size) headers["accept-encoding"] = "identity";
-
-  if (!(await waitTurn(req, res))) return;
-
-  forward(req, res, target, headers, address, {
-    body,
-    redact: used.size ? await redactions(used) : [],
-    onStatus: (status) => {
-      if (status === 401) for (const name of used) accessTokens.delete(name);
-      if (status >= 500) log("net.error", { host, status, secrets: [...used] });
-    },
-  });
-}
-
 // Un appel au modèle (pi l'étiquette x-dot-role) attend son tour : un seul à la fois. Faux si
 // l'appelant est parti entre-temps.
 async function waitTurn(req, res) {
@@ -753,13 +637,18 @@ async function telegramGateway(req, res, rest, search) {
   forward(req, res, target, headers, address, { redact: await redactions(new Set([TELEGRAM_SECRET])) });
 }
 
+// Le relais à {{NOM}} est retiré : le dot ne place plus aucun secret lui-même.
+const RELAY_GONE =
+  "Le relais à {{NOM}} n'existe plus : tu ne manipules plus aucun secret, même par son nom. " +
+  "Un service qui demande un secret se sert par une app (guide : /opt/dot/defaults/APPS.md) ; ses secrets sont demandés à la personne à sa mise en service. " +
+  "Pour les mails, l'app livrée mail. Sans secret, passe par le proxy (HTTPS_PROXY, déjà réglé).";
+
 // --- Demandes de secrets ------------------------------------------------------------------------
 
-// La demande en cours (une à la fois). Elle est gardée dans le fichier du dot : un redémarrage du
-// coffre ne la perd pas. Deux sortes :
-//   - values : la personne envoie une valeur par secret ;
-//   - extend : la personne répond oui ou non pour élargir les serveurs d'un secret existant.
-let pending = null; // { id, type, fields, index, values, hosts, readOnly, purpose, names, created }
+// La demande en cours (une à la fois) : les secrets d'une app, après un avis favorable du relecteur.
+// La personne donne chaque valeur depuis sa machine (./dot secret), ou l'écrit dans le fichier. La
+// demande est gardée dans le fichier du dot : un redémarrage du coffre ne la perd pas.
+let pending = null; // { id, type: "values", app, fields, index, values, purpose, created }
 const PENDING_MINUTES = Number(process.env.VAULT_PENDING_MINUTES ?? 30);
 
 async function telegram(method, params) {
@@ -781,49 +670,23 @@ const notify = (text) => (telegramReady() ? telegram("sendMessage", { chat_id: O
 const fileLabel = () => (DOT_FILE ? DOT_FILE : "le fichier .dot du dot");
 const html = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-// Les lignes à coller dans le fichier, prêtes à remplir.
-const yamlHost = (h) => (/^[a-z0-9.-]+(:\d+)?$/.test(h) ? h : `"${h}"`);
-const yamlHosts = (hosts) => `[ ${hosts.map(yamlHost).join(", ")} ]`;
+// Les lignes du fichier, prêtes à remplir (le coffre les a déjà ajoutées, vides).
 function yamlLines(request) {
-  if (request.type === "extend") {
-    return request.names.map((n) => `    ${n}: { …, hosts: ${yamlHosts([...new Set([...(vault.secrets[n]?.hosts ?? []), ...request.hosts])])} }`);
-  }
   const width = Math.max(...request.fields.map((f) => f.name.length));
-  return request.fields.map((f) => `    ${`${f.name}:`.padEnd(width + 1)} { value: "", hosts: ${yamlHosts(request.hosts)}${request.readOnly ? ", readOnly: true" : ""} }  # ${f.label}`);
+  return request.fields.map((f) => `    ${`${f.name}:`.padEnd(width + 1)} { value: "", app: ${request.app} }  # ${f.label}`);
 }
 
-// Prévient la personne sur Telegram (s'il est configuré). Ce n'est qu'une notification : elle
-// répond depuis sa machine, avec ./dot secret ou en écrivant dans le fichier du dot.
-function ask(resumed = false) {
-  if (!telegramReady()) return Promise.resolve();
-  const intro = resumed ? ["<i>(Le coffre a redémarré : la demande est toujours en cours.)</i>"] : [];
-  const extend = pending.type === "extend";
-  const lines = extend
-    ? [
-        "🔐 <b>Le dot demande d'élargir un accès.</b>",
-        `Pour : ${html(pending.purpose)}`,
-        `Secrets : ${html(pending.names.join(", "))}`,
-        `Aujourd'hui autorisés vers : ${html([...new Set(pending.names.flatMap((n) => vault.secrets[n]?.hosts ?? []))].join(", "))}`,
-        `Demandé en plus : ${html(pending.hosts.join(", "))}`,
-      ]
-    : [
-        "🔐 <b>Le dot demande un accès.</b>",
-        `Pour : ${html(pending.purpose)}`,
-        `Secrets : ${html(pending.fields.map((f) => `${f.label} (${f.name})${vault.secrets[f.name] ? ", remplace la valeur enregistrée" : ""}`).join(" ; "))}`,
-        `Envoyés uniquement à : ${html(pending.hosts.join(", "))}`,
-        pending.readOnly ? "Lecture seule : oui" : "Lecture seule : non (lecture et écriture)",
-      ];
-  const how = [
-    "",
-    "<b>N'envoie aucune valeur ici</b> : cette conversation est lue par le dot. Pour répondre, au choix :",
-    `1. sur ta machine : <code>${html(SECRET_COMMAND)}</code>${extend ? " (oui ou non)" : ""}`,
-    extend
-      ? `2. ou dans <code>${html(fileLabel())}</code>, sous <code>vault</code> → <code>secrets</code>, mets ces serveurs dans <code>hosts</code> :`
-      : `2. ou dans <code>${html(fileLabel())}</code>, sous <code>vault</code> → <code>secrets</code>, colle ${pending.fields.length > 1 ? "ces lignes" : "cette ligne"} et remplis <code>value</code> :`,
+// Après un redémarrage du coffre, la personne est prévenue que la demande attend toujours.
+function ask() {
+  if (!telegramReady() || !pending) return Promise.resolve();
+  const text = [
+    "<i>(Le coffre a redémarré : la demande est toujours en cours.)</i>",
+    `🔐 <b>Les secrets de l'app « ${html(pending.app)} »</b> : ${html(pending.fields.map((f) => `${f.label} (${f.name})`).join(" ; "))}`,
+    "<b>N'envoie aucune valeur ici</b> : cette conversation est lue par le dot. Sur ta machine :",
+    `<code>${html(SECRET_COMMAND)}</code>, ou remplis dans <code>${html(fileLabel())}</code> :`,
     `<pre>${html(yamlLines(pending).join("\n"))}</pre>`,
-    "Le coffre voit la modification tout seul, sans redémarrage.",
-  ];
-  return telegram("sendMessage", { chat_id: OWNER, text: [...intro, ...lines, ...how].join("\n"), parse_mode: "HTML" });
+  ].join("\n");
+  return telegram("sendMessage", { chat_id: OWNER, text, parse_mode: "HTML" });
 }
 
 function tellDot(id, text) {
@@ -835,42 +698,38 @@ function tellDot(id, text) {
   } catch {}
 }
 
+// Les secrets d'une app à remplir : ouverte par le coffre, sans message (appNotice a prévenu).
+function startAppRequest(app, fields, purpose) {
+  if (pending || !fields.length) return false; // une à la fois : sinon, la personne remplit le fichier
+  pending = { id: randomBytes(3).toString("hex"), created: new Date().toISOString(), type: "values", app, fields, index: 0, values: {}, purpose };
+  save();
+  log("secret.requested", { request: pending.id, app, names: fields.map((f) => f.name) });
+  return true;
+}
+
 // outcome : saved | cancelled | expired. byHand : la personne l'a fait elle-même dans le fichier.
 async function finish(outcome, { byHand = false } = {}) {
   const request = pending;
   pending = null;
-  const names = request.type === "extend" ? request.names : request.fields.map((f) => f.name);
+  const names = request.fields.map((f) => f.name);
   const how = byHand ? " (dans le fichier)" : "";
   if (outcome !== "saved") {
     save();
     const why = outcome === "expired" ? `sans réponse depuis ${PENDING_MINUTES} min` : "refusée par la personne";
-    log(outcome === "expired" ? "secret.expired" : "secret.cancelled", { request: request.id, type: request.type, names });
-    tellDot(request.id, `La demande (${request.type === "extend" ? "élargir" : "secrets"} ${names.join(", ")} — ${request.purpose}) est ${why}. Ne la répète pas sans que la personne te le demande.`);
+    log(outcome === "expired" ? "secret.expired" : "secret.cancelled", { request: request.id, app: request.app, names });
+    tellDot(request.id, `Les secrets de ton app « ${request.app} » (${names.join(", ")}) : demande ${why}. L'app ne démarre pas ; la personne peut encore les remplir dans le fichier. Ne relance pas sans qu'elle te le demande.`);
     await telegram("sendMessage", { chat_id: OWNER, text: outcome === "expired" ? "Demande expirée : rien n'a été enregistré." : "Demande annulée : rien n'a été enregistré." }).catch(() => {});
-    return;
-  }
-  if (request.type === "extend") {
-    for (const name of names) {
-      const secret = vault.secrets[name];
-      if (secret) secret.hosts = [...new Set([...secret.hosts, ...request.hosts])];
-    }
-    save(byHand ? [] : names);
-    log("secret.extended", { request: request.id, names, hosts: request.hosts, byHand: byHand || undefined });
-    tellDot(request.id, `La personne a accepté : ${names.join(", ")} peuvent maintenant aussi aller vers ${request.hosts.join(", ")}.`);
-    await telegram("sendMessage", { chat_id: OWNER, text: `✅ Accès élargi${how} : ${names.join(", ")} → ${request.hosts.join(", ")}.` }).catch(() => {});
     return;
   }
   // Les valeurs données par la machine ; celles écrites à la main sont déjà dans le fichier.
   const given = request.fields.filter((f) => f.name in request.values).map((f) => f.name);
   for (const name of given) {
-    vault.secrets[name] = { value: request.values[name], hosts: request.hosts, ...(request.readOnly ? { readOnly: true } : {}) };
+    const others = appsOf(vault.secrets[name]).filter((a) => a !== request.app);
+    vault.secrets[name] = { value: request.values[name], app: others.length ? [...others, request.app] : request.app };
   }
   save(given);
-  log("secret.saved", { request: request.id, names, hosts: request.hosts, readOnly: request.readOnly, byHand: request.byHand });
-  tellDot(
-    request.id,
-    `Les secrets ${names.join(", ")} sont disponibles dans le coffre (pour ${request.hosts.join(", ")}${request.readOnly ? ", lecture seule" : ""}). Demande d'origine : ${request.purpose}. Utilise-les avec {{NOM}} dans tes requêtes par le coffre.`,
-  );
+  log("secret.saved", { request: request.id, app: request.app, names, byHand: request.byHand });
+  tellDot(request.id, `La personne a rempli les secrets de ton app « ${request.app} » (${names.join(", ")}) : elle démarre, ses fonctions arrivent dans quelques secondes.`);
   await telegram("sendMessage", { chat_id: OWNER, text: `✅ Enregistré dans le coffre${how} : ${names.join(", ")}.` }).catch(() => {});
 }
 
@@ -883,17 +742,6 @@ async function answer(text) {
   if (/^\/annuler\b/i.test(text)) {
     await finish("cancelled");
     return "Demande annulée : rien n'a été enregistré.";
-  }
-  if (pending.type === "extend") {
-    if (/^(oui|o|yes|y|ok)\b/i.test(text)) {
-      await finish("saved");
-      return "Accès élargi.";
-    }
-    if (/^(non|n|no)\b/i.test(text)) {
-      await finish("cancelled");
-      return "Refusé : rien n'a changé.";
-    }
-    return "Réponds oui ou non (ou /annuler).";
   }
   pending.values[pending.fields[pending.index].name] = text;
   pending.index += 1;
@@ -910,41 +758,14 @@ async function answer(text) {
 // La demande en cours, telle que la personne la voit (sans aucune valeur).
 function question() {
   if (!pending) return null;
-  if (pending.type === "extend") {
-    return { id: pending.id, type: "extend", purpose: pending.purpose, names: pending.names, hosts: pending.hosts };
-  }
   const field = pending.fields[pending.index];
-  return { id: pending.id, type: "values", purpose: pending.purpose, hosts: pending.hosts, readOnly: pending.readOnly, step: `${pending.index + 1}/${pending.fields.length}`, name: field.name, label: field.label, replaces: !!vault.secrets[field.name] };
+  return { id: pending.id, type: "values", app: pending.app, purpose: pending.purpose, step: `${pending.index + 1}/${pending.fields.length}`, name: field.name, label: field.label, replaces: filled(vault.secrets[field.name]) };
 }
 
 async function readBody(req) {
   const chunks = [];
   for await (const c of req) chunks.push(c);
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
-}
-
-// Pas de joker trop large : « *.example.com » oui, « * » ou « *.com » non.
-const HOST = /^(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?$|^[a-z0-9-]+(\.[a-z0-9-]+)*:\d+$/;
-const HOSTS_HELP = "hosts : les serveurs où ces secrets auront le droit d'aller (ex. *.example.com, api.example.com, host.docker.internal:8080)";
-
-async function startRequest(res, request) {
-  if (pending) {
-    const what = pending.type === "extend" ? pending.names : pending.fields.map((f) => f.name);
-    return reply(res, 409, `une demande est déjà en cours (${what.join(", ")}) : attends sa réponse`);
-  }
-  pending = { id: randomBytes(3).toString("hex"), created: new Date().toISOString(), ...request };
-  try {
-    await ask();
-  } catch (error) {
-    pending = null;
-    return reply(res, 502, `message à la personne impossible : ${error.message}`);
-  }
-  save();
-  log("secret.requested", { request: pending.id, type: pending.type, names: pending.names ?? pending.fields.map((f) => f.name), hosts: pending.hosts, readOnly: pending.readOnly, purpose: pending.purpose });
-  const how = telegramReady()
-    ? "prévenue sur Telegram, elle répond depuis sa machine"
-    : "pas de Telegram : dis-lui dans la conversation qu'une demande l'attend et qu'elle y répond depuis sa machine (./dot secret), sans jamais te donner la valeur";
-  return reply(res, 202, { id: pending.id, status: `demandé à la personne (${how}) ; tu seras prévenu par ta boîte de dépôt` });
 }
 
 // Ce que le dot peut demander et consulter (jamais les valeurs).
@@ -995,36 +816,11 @@ async function control(req, res, path) {
     });
   }
   if (req.method === "GET" && path === "secrets") {
-    const list = Object.entries(vault.secrets).filter(([, s]) => filled(s)).map(([name, s]) => ({ name, hosts: s.hosts, readOnly: !!s.readOnly, kind: s.oauth ? "oauth" : "valeur" }));
-    const waiting = pending ? { id: pending.id, type: pending.type, names: pending.names ?? pending.fields.map((f) => f.name) } : null;
+    const list = Object.entries(vault.secrets).filter(([, s]) => filled(s)).map(([name, s]) => ({ name, usage: s.app ? `app ${appsOf(s).join(", ")}` : name === TELEGRAM_SECRET ? "passerelle Telegram" : Object.values(providers).some((p) => p.secret === name) ? "passerelle du modèle" : "aucun (rattache-le à une app)", kind: s.oauth ? "oauth" : "valeur" }));
+    const waiting = pending ? { id: pending.id, app: pending.app, names: pending.fields.map((f) => f.name) } : null;
     return reply(res, 200, { secrets: list, pending: waiting });
   }
-  if (req.method === "POST" && (path === "request" || path === "extend")) {
-    let body;
-    try {
-      body = await readBody(req);
-    } catch {
-      return reply(res, 400, "corps JSON attendu");
-    }
-    const hosts = (body.hosts ?? []).map((h) => String(h).toLowerCase().trim()).filter(Boolean);
-    if (!hosts.length || hosts.some((h) => !HOST.test(h))) return reply(res, 400, HOSTS_HELP);
-    if (!body.purpose) return reply(res, 400, "purpose : à quoi serviront ces secrets, en une phrase pour la personne");
-    const purpose = String(body.purpose).slice(0, 300);
-
-    if (path === "extend") {
-      const names = (body.secrets ?? []).map((f) => (typeof f === "string" ? f : f?.name));
-      const missing = names.filter((n) => !vault.secrets[n]);
-      if (!names.length || missing.length) return reply(res, 400, `secrets : des noms de secrets existants${missing.length ? ` (inconnus : ${missing.join(", ")})` : ""}`);
-      if (names.includes(TELEGRAM_SECRET)) return reply(res, 400, `${TELEGRAM_SECRET} ne s'élargit pas`);
-      return startRequest(res, { type: "extend", names, hosts, purpose });
-    }
-
-    const fields = (body.secrets ?? []).map((f) => (typeof f === "string" ? { name: f, label: f } : { name: f?.name, label: f?.label || f?.name }));
-    if (!fields.length || fields.some((f) => !NAME.test(String(f.name)))) return reply(res, 400, "secrets : une liste de noms en MAJUSCULES (ex. SERVICE_USER), chacun avec un label lisible");
-    if (fields.some((f) => f.name === TELEGRAM_SECRET)) return reply(res, 400, `${TELEGRAM_SECRET} ne se demande pas par Telegram`);
-    return startRequest(res, { type: "values", fields, index: 0, values: {}, hosts, readOnly: body.readOnly !== false, purpose });
-  }
-  if (req.method === "POST" && path === "mail") return mail(req, res);
+  if (path === "mail" || path === "request" || path === "extend") return reply(res, 410, RELAY_GONE);
   // Injections (extension dot) : une session exposée, et ce qu'elle voulait changer dans le dot.
   if (req.method === "POST" && (path === "exposed" || path === "held")) {
     let body;
@@ -1096,47 +892,8 @@ async function control(req, res, path) {
     }
     return reply(res, 200, { tainted: guard.tainted(key) });
   }
-  return reply(res, 404, "GET /_vault/secrets, POST /_vault/request, POST /_vault/extend, POST /_vault/mail");
+  return reply(res, 404, "GET /_vault/secrets, GET /_vault/apps, POST /_vault/app");
 }
-
-// Lecture des mails (IMAP, lecture seule) : l'identifiant et le mot de passe sont des {{NOM}}.
-async function mail(req, res) {
-  const chunks = [];
-  for await (const c of req) chunks.push(c);
-  let body;
-  try {
-    body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  } catch {
-    return reply(res, 400, "corps JSON attendu");
-  }
-  const [hostText, portText] = String(body.server ?? "").toLowerCase().split(":");
-  const host = hostText;
-  const port = Number(portText || 993);
-  if (!host) return reply(res, 400, 'server : le serveur IMAP, ex. "imap.example.com:993" (connexion chiffrée)');
-  if (port === 143) return reply(res, 400, "connexion non chiffrée refusée : utilise le port 993");
-  const used = new Set();
-  const user = await substitute(String(body.user ?? ""), used);
-  const password = await substitute(String(body.password ?? ""), used);
-  if (!used.size) return reply(res, 400, "user et password doivent être des {{NOM}} du coffre, pas des valeurs");
-  const reserved = gatewayOnly();
-  for (const name of used) {
-    if (reserved.has(name)) {
-      throw Object.assign(new Error(reservedReason(name)), { status: 403, denied: true, secret: name });
-    }
-    const secret = vault.secrets[name];
-    if (!allowedFor(secret, host, port)) {
-      log("net.denied", { secret: name, host, port, error: "serveur non autorisé pour ce secret" });
-      return reply(res, 403, `le secret ${name} n'a pas le droit d'aller vers ${host}:${port} (autorisé : ${secret.hosts.join(", ")})`);
-    }
-  }
-  const named = [...used].some((name) => vault.secrets[name].hosts.some((p) => !p.startsWith("*") && matches(p, host, port)));
-  const address = await resolveAllowed(host, port, named);
-  const result = await readMail({ host, port, address, user, password, action: body.action, folder: body.folder, query: body.query ?? {}, uids: body.uids ?? [], limit: body.limit });
-  log("mail.read", { host, action: body.action, folder: body.folder ?? "INBOX", count: result.messages?.length ?? result.folders?.length ?? 0 });
-  return reply(res, 200, result);
-}
-
-// --- Aiguillage ---------------------------------------------------------------------------------
 
 async function onRequest(req, res) {
   try {
@@ -1155,7 +912,7 @@ async function onRequest(req, res) {
     const [, first, ...rest] = url.pathname.split("/");
     // dot-outils ne parle au coffre que par sa porte (le relais et les passerelles sont au dot).
     if (await fromOutils(req) && !(first === "_vault" && rest[0] === "outils")) return reply(res, 403, "dot-outils : seulement /_vault/outils/…");
-    if (first === "https" || first === "http") return await relay(req, res, first, rest, url.search);
+    if (first === "https" || first === "http") return reply(res, 410, RELAY_GONE);
     if (first === "model") return await modelGateway(req, res, rest[0], rest.slice(1), url.search);
     if (first === "telegram") return await telegramGateway(req, res, rest, url.search);
     if (first === "_vault") return await control(req, res, rest.join("/"));
@@ -1163,27 +920,18 @@ async function onRequest(req, res) {
       res,
       200,
       [
-        "dot-vault — tes secrets, sans leurs valeurs.",
+        "dot-vault — la porte de sortie du dot. Tu ne manipules aucun secret, même par son nom.",
         "",
-        "Relais : http://dot-vault:8080/https/<serveur>/<chemin> (ou /http/…), avec {{NOM}} dans l'adresse, les en-têtes",
-        "         ou un corps JSON / formulaire / texte (POST, PUT… avec l'en-tête x-vault-body: fill),",
-        "         et {{basic:USER:PASS}} pour un en-tête Authorization: Basic.",
-        "         Un secret en lecture seule n'accepte que GET/HEAD : pour un login en POST, demande-le avec \"readOnly\": false.",
-        "Le modèle et Telegram passent par leurs passerelles (/model/…, /telegram/…) : leurs clés ne se placent pas.",
-        "Secrets : GET http://dot-vault:8080/_vault/secrets",
-        "Demander un secret : POST http://dot-vault:8080/_vault/request",
-        'Élargir un secret à d\'autres serveurs : POST http://dot-vault:8080/_vault/extend {"secrets": ["NOM"], "hosts": ["…"], "purpose": "…"}',
-        'Lire des mails (IMAP, lecture seule) : POST http://dot-vault:8080/_vault/mail',
-        '  {"server": "imap.example.com:993", "user": "{{MAIL_USER}}", "password": "{{MAIL_PASSWORD}}", "action": "folders|search|fetch",',
-        '   "folder": "INBOX", "query": {"since": "2026-10-23", "from": "…", "subject": "…", "text": "…", "unseen": true}, "limit": 20, "uids": [123]}',
-        '  {"secrets": [{"name": "SERVICE_USER", "label": "Identifiant du service"}], "hosts": ["*.example.com"], "readOnly": true, "purpose": "…"}',
-        "",
-        "Secrets disponibles :",
-        ...Object.entries(vault.secrets).filter(([, s]) => filled(s)).map(([n, s]) => `- ${n} → ${s.app ? `app ${appsOf(s).join(", ")}` : s.hosts.join(", ")}${s.readOnly ? " (lecture seule)" : ""}`),
+        "Internet sans secret : par le proxy (HTTPS_PROXY, déjà réglé).",
+        "Le modèle et Telegram : leurs passerelles (/model/…, /telegram/…), qui ajoutent elles-mêmes leurs clés.",
+        "Un service qui demande un secret : une app (guide : /opt/dot/defaults/APPS.md).",
+        "  Mettre une app en service : POST http://dot-vault:8080/_vault/app {\"name\": \"<nom du dossier dans /dot/apps>\"}",
+        "  Tes apps et leur état : GET http://dot-vault:8080/_vault/apps",
+        "Les secrets (noms et usage, jamais les valeurs) : GET http://dot-vault:8080/_vault/secrets",
       ].join("\n"),
     );
   } catch (error) {
-    log(error.denied ? "net.denied" : "net.error", { method: req.method, url: String(req.url).replace(PLACEHOLDER, "{{…}}").slice(0, 200), secret: error.secret, error: error.message });
+    log(error.denied ? "net.denied" : "net.error", { method: req.method, url: String(req.url).slice(0, 200), secret: error.secret, error: error.message });
     if (!res.headersSent) reply(res, error.status ?? 502, error.message);
     else res.end();
   }
