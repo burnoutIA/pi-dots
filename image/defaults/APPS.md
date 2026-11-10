@@ -40,6 +40,6 @@ Des apps toutes prêtes sont dans `/opt/dot/apps/`. Pour t'en servir, copie-la d
 
 ## La mise en service
 
-`POST http://dot-vault:8080/_vault/app {"name": "<nom>"}`. Le coffre vérifie le cadre et répond tout de suite : la raison d'un refus, ou les secrets qui manquent. La personne est prévenue ; elle remplit les secrets sur sa machine, et l'app démarre. Ses fonctions arrivent alors comme tes outils (`mcp__app-<nom>__<fonction>`).
+`POST http://dot-vault:8080/_vault/app {"name": "<nom>"}`. Le coffre vérifie le cadre et répond tout de suite : la raison d'un refus, ou `relecture`. Un relecteur examine alors l'app (sécurité, secrets, dépendances) ; son avis arrive dans ta boîte. Défavorable : corrige selon ses raisons, puis redemande. Favorable : la personne est prévenue, remplit les secrets sur sa machine, et l'app démarre. Ses fonctions arrivent alors comme tes outils (`mcp__app-<nom>__<fonction>`). Entre-temps, mets le travail qui en dépend en attente.
 
-`GET http://dot-vault:8080/_vault/apps` : tes apps et leur état (`secrets` : en attente de la personne ; `active`). Une modification du code n'a d'effet qu'après une nouvelle demande de mise en service.
+`GET http://dot-vault:8080/_vault/apps` : tes apps et leur état (`relecture`, `refusée`, `secrets` : en attente de la personne, `active`). Une modification du code n'a d'effet qu'après une nouvelle demande, relue à son tour ; l'ancienne version tourne jusque-là.

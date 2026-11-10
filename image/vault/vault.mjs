@@ -35,6 +35,7 @@ import { createGate } from "./gate.mjs";
 import { createQuarantine } from "./quarantine.mjs";
 import { createGuard } from "./guard.mjs";
 import { BUILD_HOSTS, appsOf, createApps } from "./apps.mjs";
+import { dependencies, review, vulnerabilities } from "./review.mjs";
 
 const CONFIG_FILE = process.env.VAULT_CONFIG ?? "/vault/dot.dot";
 // Le même fichier, vu de la machine : pour dire à la personne où il est.
@@ -148,20 +149,103 @@ function heldNotice(sessions) {
 }
 
 // Une app demande des secrets : la personne les remplit sur sa machine, et c'est ce qui vaut accord.
-async function appNotice(app) {
-  // Un secret qui existe déjà (rempli) : la personne y ajoute l'app, sans retaper sa valeur.
+async function appNotice(app, verdict) {
+  // Un secret qui existe déjà (rempli) : la personne y ajoute l'app, sans retaper sa valeur. Les autres
+  // ont été ajoutés au fichier par le coffre, vides, avec un commentaire.
   const existing = app.missing.filter((n) => filled(vault.secrets[n]));
-  const lines = [
-    ...app.missing.filter((n) => !existing.includes(n)).map((n) => `    ${n}: { value: "", app: ${app.name} }`),
-    ...existing.map((n) => `    ${n} (existe déjà) : ajoute app: ${appsOf(vault.secrets[n]).length ? `[${[...appsOf(vault.secrets[n]), app.name].join(", ")}]` : app.name}`),
-  ];
+  const fresh = app.missing.filter((n) => !existing.includes(n));
+  const usage = (n) => verdict.secrets.find((s) => s.nom === n)?.usage;
   await notify(
     `🧩 Le dot veut mettre en service l'app « ${app.name} » : ${app.description}\n` +
       `Fonctions : ${Object.entries(app.functions).map(([f, d]) => `${f} (${d})`).join(" ; ")}\n` +
-      `Serveurs : ${app.hosts.join(", ") || "aucun"}\n\n` +
-      `Si tu es d'accord, remplis sur ta machine, dans ${fileLabel()} (nœud vault.secrets), et jamais ici :\n${lines.join("\n")}\n` +
-      `L'app démarre quand tout est rempli. Sans réponse, rien ne se passe.`,
+      `Serveurs : ${app.hosts.join(", ") || "aucun"}\n` +
+      `Avis du relecteur (favorable) : ${verdict.resume}\n` +
+      (verdict.secrets.length ? `Ses secrets : ${verdict.secrets.map((s) => `${s.nom} → ${s.usage}`).join(" ; ")}\n` : "") +
+      `\nSi tu es d'accord, sur ta machine (jamais ici), dans ${fileLabel()} :\n` +
+      [
+        ...fresh.map((n) => `- remplis ${n} (ligne ajoutée, vide${usage(n) ? ` ; ${usage(n)}` : ""})`),
+        ...existing.map((n) => `- ${n} existe déjà : ajoute app: ${appsOf(vault.secrets[n]).length ? `[${[...appsOf(vault.secrets[n]), app.name].join(", ")}]` : app.name}`),
+      ].join("\n") +
+      `\nL'app démarre quand tout est rempli. Sans réponse, rien ne se passe.`,
   );
+}
+
+// --- La relecture des apps (review.mjs) : une à la fois, avec le modèle du dot ou celui du .dot ---
+
+const REVIEW_PROVIDER = () => process.env.VAULT_REVIEW_PROVIDER || "";
+const REVIEW_MODEL = () => process.env.VAULT_REVIEW_MODEL || "";
+// Les sources de la relecture (OSV, registres) : réglables pour les tests.
+const REVIEW_SOURCES = { osv: process.env.VAULT_OSV_URL, npm: process.env.VAULT_NPM_URL, npmStats: process.env.VAULT_NPM_STATS_URL, pypi: process.env.VAULT_PYPI_URL };
+for (const k of Object.keys(REVIEW_SOURCES)) if (!REVIEW_SOURCES[k]) delete REVIEW_SOURCES[k];
+let reviewing = Promise.resolve();
+
+function queueReview(name, hash) {
+  reviewing = reviewing.then(() => runReview(name, hash)).catch((error) => log("app.review.error", { app: name, error: String(error?.message ?? error).slice(0, 300) }));
+  return reviewing;
+}
+
+async function runReview(name, hash) {
+  const cand = apps.candidate(name);
+  if (!cand || cand.hash !== hash) return;
+  let verdict;
+  try {
+    const p = providers[REVIEW_PROVIDER()];
+    if (!p || !REVIEW_MODEL()) throw new Error(`pas de modèle pour relire (fournisseur « ${REVIEW_PROVIDER()} », modèle « ${REVIEW_MODEL()} » : DOT_PROVIDER et DOT_MODEL, ou DOT_REVIEW_PROVIDER et DOT_REVIEW_MODEL)`);
+    const key = p.secret ? (filled(vault.secrets[p.secret]) ? await valueOf(p.secret) : "") : (p.key ?? "");
+    // Le relecteur attend son tour derrière la conversation, comme un run.
+    const { promise } = gate.enabled ? gate.acquire("worker") : { promise: Promise.resolve({ release() {} }) };
+    const turn = await promise;
+    try {
+      log("app.review.start", { app: name, hash: hash.slice(0, 12), model: REVIEW_MODEL() });
+      verdict = await review({ dir: cand.dir, manifest: cand.manifest, model: { upstream: p.upstream, api: p.api, key, model: REVIEW_MODEL() }, sources: REVIEW_SOURCES });
+    } finally {
+      turn.release();
+    }
+  } catch (error) {
+    // Sans relecture, pas de mise en service : la candidate est refusée, avec la raison (technique).
+    verdict = { verdict: "défavorable", resume: "La relecture n'a pas pu se faire.", secrets: [], raisons: [`relecture impossible : ${String(error?.message ?? error).slice(0, 300)}`], deps: [], vulns: {} };
+  }
+  const result = apps.decide(name, hash, verdict);
+  if (!result) return; // une nouvelle demande l'a remplacée entre-temps
+  log("app.review", { app: name, hash: hash.slice(0, 12), verdict: verdict.verdict, raisons: verdict.raisons.slice(0, 5) });
+  if (verdict.verdict !== "favorable") {
+    tellDot(`app-${name}-${hash.slice(0, 8)}`, `La relecture de ton app « ${name} » est défavorable : elle n'est pas mise en service.${result.status === "active" || result.status === "secrets" ? " Sa version précédente reste en service." : ""}\nRaisons :\n${verdict.raisons.map((r) => `- ${r}`).join("\n") || "- (aucune donnée)"}\nCorrige-la puis redemande sa mise en service.`);
+    return;
+  }
+  // Les secrets qui n'existent pas encore : ajoutés au fichier, vides, avec ce qu'il faut y mettre.
+  const absent = result.missing.filter((n) => !vault.secrets[n]);
+  if (absent.length) {
+    try {
+      patchVault(CONFIG_FILE, { secrets: Object.fromEntries(absent.map((n) => [n, { value: "", app: name }])), comments: Object.fromEntries(absent.map((n) => [n, cand.manifest.secrets[n]])) });
+    } catch (error) {
+      log("vault.config.error", { error: `lignes de l'app ${name} non ajoutées : ${error.message}` });
+    }
+  }
+  if (result.missing.length) {
+    await appNotice(result, verdict);
+    tellDot(`app-${name}-${hash.slice(0, 8)}`, `La relecture de ton app « ${name} » est favorable. Elle démarrera quand la personne aura rempli ses secrets (${result.missing.join(", ")}) ; elle est prévenue. Mets le travail qui en dépend en attente.`);
+  } else {
+    if (result.replaced) await notify(`🧩 Le dot a modifié l'app « ${name} ». Avis du relecteur (favorable) : ${verdict.resume}\nLa nouvelle version est en service. Pour couper l'app : ./dot ${DOT_NAME ? `@${DOT_NAME} ` : ""}apps couper ${name}`);
+    tellDot(`app-${name}-${hash.slice(0, 8)}`, `La relecture de ton app « ${name} » est favorable, et ses secrets sont remplis : elle démarre, ses fonctions arrivent dans quelques secondes.`);
+  }
+}
+
+// Chaque jour, sans modèle : les vulnérabilités publiées depuis, dans les dépendances des apps en service.
+async function dailyVulnerabilities() {
+  for (const app of apps.inService()) {
+    try {
+      const found = await vulnerabilities(dependencies(app.dir), REVIEW_SOURCES);
+      const known = new Set(app.knownVulns ?? Object.values(app.review?.vulns ?? {}).flat().map((v) => v.id));
+      const fresh = [...found].flatMap(([dep, list]) => list.filter((v) => !known.has(v.id)).map((v) => ({ dep, ...v })));
+      apps.note(app.name, "knownVulns", [...known, ...fresh.map((v) => v.id)]);
+      if (!fresh.length) continue;
+      log("app.cve", { app: app.name, vulns: fresh.map((v) => `${v.dep} ${v.id} (${v.severity})`) });
+      await notify(`⚠️ Une vulnérabilité publiée concerne l'app « ${app.name} » :\n${fresh.map((v) => `- ${v.dep} : ${v.id} (gravité ${v.severity}) ${v.summary}`).join("\n")}\nLe dot peut proposer une mise à jour (relue à son tour). Pour couper l'app : ./dot ${DOT_NAME ? `@${DOT_NAME} ` : ""}apps couper ${app.name}`);
+      tellDot(`cve-${app.name}-${fresh[0].id}`, `Une vulnérabilité publiée concerne ton app « ${app.name} » : ${fresh.map((v) => `${v.dep} ${v.id} (${v.severity})`).join(", ")}. Propose une mise à jour de ses dépendances (une nouvelle demande de mise en service, relue à son tour).`);
+    } catch (error) {
+      log("app.cve.error", { app: app.name, error: String(error?.message ?? error).slice(0, 200) });
+    }
+  }
 }
 
 // Ta décision sur un changement mis de côté.
@@ -900,13 +984,14 @@ async function control(req, res, path) {
       log("app.refused", { app: body.name, reason: result.reason });
       return reply(res, 422, { ok: false, reason: result.reason });
     }
-    log("app.requested", { app: result.name, hash: result.hash.slice(0, 12), missing: result.missing });
-    if (result.missing.length) await appNotice(result);
-    return reply(res, 200, {
-      ...result,
-      message: result.missing.length
-        ? `Cadre respecté. L'app démarrera quand la personne aura rempli ses secrets (${result.missing.join(", ")}) ; elle est prévenue.`
-        : "Cadre respecté, secrets remplis : l'app démarre, ses fonctions arrivent dans quelques secondes.",
+    if (result.unchanged) return reply(res, 200, { ...result, message: "Rien n'a changé depuis la version en service." });
+    log("app.requested", { app: result.name, hash: result.candidateHash.slice(0, 12) });
+    void queueReview(result.name, result.candidateHash);
+    return reply(res, 202, {
+      ok: true,
+      name: result.name,
+      status: "relecture",
+      message: "Cadre respecté. L'app est en relecture (sécurité, dépendances) : la réponse arrivera dans ta boîte. Continue ton travail sans elle.",
     });
   }
   if (req.method === "GET" && path === "secrets") {
@@ -1119,6 +1204,9 @@ setInterval(() => expired() && finish("expired").catch(() => {}), 60_000).unref(
 setInterval(() => {
   for (const e of quarantine.expire(HELD_DAYS)) log("injection.expired", { id: e.id, tool: e.tool ?? e.kind });
 }, 3600_000).unref();
+// Les vulnérabilités des apps en service : une première fois peu après le démarrage, puis chaque jour.
+setTimeout(() => dailyVulnerabilities().catch(() => {}), 5 * 60_000).unref();
+setInterval(() => dailyVulnerabilities().catch(() => {}), 24 * 3600_000).unref();
 // Le gardien : référence prise au démarrage, puis comparaison régulière.
 try {
   guard.start();
@@ -1151,6 +1239,13 @@ http
         return reply(res, 200, { message, pending: question() });
       }
       // Ce qui a été mis de côté pendant une session exposée, et ta décision.
+      if (req.method === "GET" && req.url === "/apps") return reply(res, 200, { apps: apps.list() });
+      if (req.method === "POST" && req.url === "/apps/remove") {
+        const body = await readBody(req).catch(() => ({}));
+        const ok = apps.remove(String(body.name ?? ""));
+        if (ok) log("app.removed", { app: body.name, by: "personne" });
+        return reply(res, ok ? 200 : 404, { message: ok ? `App « ${body.name} » coupée : elle s'arrête, et ne repartira que sur une nouvelle demande du dot, relue.` : "Pas d'app à ce nom." });
+      }
       if (req.method === "GET" && req.url === "/held") return reply(res, 200, { held: quarantine.list().map((e) => ({ ...e, files: quarantine.files(e) })), exposed: guard.open() });
       if (req.method === "POST" && req.url === "/held/decide") {
         const body = await readBody(req);

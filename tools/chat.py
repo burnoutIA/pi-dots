@@ -144,6 +144,37 @@ def quarantine_loop(_args=None):
             say(f"   {vault('POST', '/held/decide', {'id': e['id'], 'accept': False}).get('message', 'Le coffre ne répond pas.')}")
 
 
+def cmd_apps(args):
+    """Les apps du dot (voir README) : leur état, et les couper."""
+    if args[:1] == ["couper"] and len(args) == 2:
+        say(vault("POST", "/apps/remove", {"name": args[1]}).get("message", "Le coffre ne répond pas (le dot est-il allumé ?)."))
+        return
+    if args:
+        sys.exit("Usage : ./dot apps   ou   ./dot apps couper <nom>")
+    data = vault("GET", "/apps")
+    if not data:
+        say("Le coffre ne répond pas (le dot est-il allumé ?).")
+        return
+    items = data.get("apps") or []
+    if not items:
+        say("Aucune app.")
+        return
+    labels = {"active": "en service", "secrets": "en attente de ses secrets", "relecture": "en relecture", "refusée": "refusée par le relecteur"}
+    for a in items:
+        say(f"🧩 {a['name']} — {labels.get(a['status'], a['status'])} : {a.get('description', '')}")
+        if a.get("missing"):
+            say(f"   à remplir dans le fichier du dot : {', '.join(a['missing'])}")
+        say(f"   serveurs : {', '.join(a.get('hosts') or []) or 'aucun'} · secrets : {', '.join(a.get('secrets') or []) or 'aucun'}")
+        review = a.get("review") or {}
+        if review.get("resume"):
+            say(f"   relecteur ({review.get('verdict')}) : {review['resume']}")
+        for r in (review.get("raisons") or [])[:5]:
+            say(f"     - {r}")
+        c = a.get("candidate")
+        if c:
+            say(f"   nouvelle version {labels.get(c['status'], c['status'])}" + (f" : {', '.join((c.get('review') or {}).get('raisons') or [])[:300]}" if c.get("status") == "refusée" else ""))
+
+
 # --- Messages ---
 
 def new_id() -> str:
@@ -345,7 +376,7 @@ def cmd_chat(_args):
 
 def main(argv):
     command, args = (argv[0], argv[1:]) if argv else ("chat", [])
-    handlers = {"ask": cmd_ask, "chat": cmd_chat, "send": cmd_send, "secret": lambda a: secrets_loop(), "quarantaine": quarantine_loop, "livrables": cmd_livrables}
+    handlers = {"ask": cmd_ask, "chat": cmd_chat, "send": cmd_send, "secret": lambda a: secrets_loop(), "quarantaine": quarantine_loop, "apps": cmd_apps, "livrables": cmd_livrables}
     if command not in handlers:
         sys.exit(__doc__)
     handlers[command](args)

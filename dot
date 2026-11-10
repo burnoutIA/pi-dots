@@ -20,7 +20,7 @@
 # Pour un dot (./dot @nom …, ./dot chemin/du/dossier-ou-fichier.dot …, ou le dot par défaut) :
 #   start / stop / open     allumer / éteindre / allumer puis faire ce que dit « onclic » (double-clic)
 #   restart / reload        redémarrer / reconstruire l'image puis redémarrer (après une modification du code)
-#   chat, ask "…", send fichier, livrables, secret, quarantaine, suivre, rpc, attach, shell
+#   chat, ask "…", send fichier, livrables, secret, quarantaine, apps, suivre, rpc, attach, shell
 #   doctor, journal, status [--json], logs
 set -euo pipefail
 
@@ -159,6 +159,8 @@ start_vault() {
     -e "VAULT_MODEL_SLOTS=$(setting DOT_MODEL_SLOTS)"
     -e "VAULT_RUN_MINUTES=$(setting DOT_RUN_MINUTES)"
     -e "VAULT_APP_MAX_CHARS=$(setting DOT_APP_MAX_CHARS)"
+    -e "VAULT_REVIEW_PROVIDER=$(r="$(setting DOT_REVIEW_PROVIDER)"; echo "${r:-$(setting DOT_PROVIDER)}")"
+    -e "VAULT_REVIEW_MODEL=$(r="$(setting DOT_REVIEW_MODEL)"; echo "${r:-$(setting DOT_MODEL)}")"
     --add-host host.docker.internal:host-gateway
     --entrypoint node
   )
@@ -483,7 +485,7 @@ UNIT
   suivre)
     python3 -I "$ROOT/tools/suivre.py"
     ;;
-  ask|chat|send|secret|quarantaine|livrables)
+  ask|chat|send|secret|quarantaine|apps|livrables)
     # Le canal local : le même que Telegram, depuis la machine. Les secrets vont directement au coffre.
     python3 -I "$ROOT/tools/chat.py" "$@"
     ;;

@@ -26,6 +26,13 @@ const service = http.createServer((req, res) => {
   let body = "";
   req.on("data", (c) => (body += c));
   req.on("end", async () => {
+    // Le relecteur des apps (un faux modèle) : défavorable si le code contient FUITE.
+    if (req.url === "/juge/chat/completions") {
+      const leak = body.includes("FUITE");
+      const content = JSON.stringify({ verdict: leak ? "défavorable" : "favorable", resume: leak ? "Le secret revient au dot." : "Dit bonjour avec sa clé.", secrets: [{ nom: "DEMO_KEY", usage: "jamais envoyé" }], raisons: leak ? ["server.js renvoie DEMO_KEY dans sa réponse"] : [] });
+      res.setHeader("content-type", "application/json");
+      return res.end(JSON.stringify({ choices: [{ message: { content } }] }));
+    }
     if (req.url.startsWith("/slow")) {
       slow.roles.push(req.headers["x-dot-role"] ?? null);
       slow.now += 1;
@@ -68,7 +75,7 @@ const listen = (server) => new Promise((r) => server.listen(0, "127.0.0.1", () =
 
 const startVault = () =>
   spawn(process.execPath, [`${src}/vault/vault.mjs`], {
-    env: { ...process.env, VAULT_CONFIG: CONFIG, VAULT_LOGS: join(dir, "logs"), VAULT_INBOX: INBOX, VAULT_PORT: String(vaultPort), TELEGRAM_OWNER_ID: String(OWNER), VAULT_TELEGRAM_API: `http://127.0.0.1:${telegramPort}`, VAULT_ADMIN_PORT: String(adminPort), DOT_NAME: "test", DOT_FILE: "/home/moi/dots/test/test.dot", VAULT_RELOAD_MS: "100", VAULT_MODEL_GRACE_MS: "100", VAULT_RUN_MINUTES: "0.001" },
+    env: { ...process.env, VAULT_CONFIG: CONFIG, VAULT_LOGS: join(dir, "logs"), VAULT_INBOX: INBOX, VAULT_PORT: String(vaultPort), TELEGRAM_OWNER_ID: String(OWNER), VAULT_TELEGRAM_API: `http://127.0.0.1:${telegramPort}`, VAULT_ADMIN_PORT: String(adminPort), DOT_NAME: "test", DOT_FILE: "/home/moi/dots/test/test.dot", VAULT_RELOAD_MS: "100", VAULT_MODEL_GRACE_MS: "100", VAULT_RUN_MINUTES: "0.001", VAULT_REVIEW_PROVIDER: "revue", VAULT_REVIEW_MODEL: "juge", VAULT_OSV_URL: "http://127.0.0.1:1" },
     stdio: "ignore",
   });
 async function waitVault() {
@@ -90,7 +97,7 @@ before(async () => {
   writeFileSync(
     CONFIG,
     "---\nname: test\ndescription: dot de test\n---\n# un commentaire qui doit survivre\nenv:\n  TZ: Europe/Paris\n" +
-    "model: " + JSON.stringify({ providers: { local: { baseUrl: `http://127.0.0.1:${servicePort}/v1`, apiKey: "{{MODEL_KEY}}" }, ancien: { baseUrl: `http://dot-vault:8080/http/127.0.0.1:${servicePort}/v2` } } }) +
+    "model: " + JSON.stringify({ providers: { local: { baseUrl: `http://127.0.0.1:${servicePort}/v1`, apiKey: "{{MODEL_KEY}}" }, revue: { baseUrl: `http://127.0.0.1:${servicePort}/juge`, api: "openai-completions" }, ancien: { baseUrl: `http://dot-vault:8080/http/127.0.0.1:${servicePort}/v2` } } }) +
     "\nvault: " + JSON.stringify({
       secrets: {
         KEY: { value: "s3cret-key", hosts: [`127.0.0.1:${servicePort}`] },
@@ -477,11 +484,19 @@ test("apps : mise en service par le cadre, accord en remplissant le secret, port
 
   const before = sent.length;
   const r = await post("app", { name: "demo" });
-  assert.equal(r.status, 200);
-  const body = await r.json();
+  assert.equal(r.status, 202, "en relecture : la réponse arrive dans la boîte du dot");
+  assert.equal((await r.json()).status, "relecture");
+  const state = async (name = "demo") => (await (await call("/_vault/apps")).json()).apps.find((a) => a.name === name);
+  for (let i = 0; i < 50 && (await state()).status === "relecture"; i += 1) await new Promise((r) => setTimeout(r, 100));
+  const body = await state();
   assert.equal(body.status, "secrets");
+  assert.equal(body.review.verdict, "favorable");
   assert.deepEqual(body.missing, ["DEMO_KEY"]);
-  assert.match(sent.slice(before).join("\n"), /DEMO_KEY: \{ value: "", app: demo \}/, "la personne reçoit la ligne à remplir");
+  assert.match(readFileSync(CONFIG, "utf8"), /DEMO_KEY: \{ value: "", app: demo \} # La clé de démo/, "le coffre ajoute la ligne vide, avec ce qu'il faut y mettre");
+  const notice = sent.slice(before).join("\n");
+  assert.match(notice, /Avis du relecteur \(favorable\) : Dit bonjour avec sa clé\./);
+  assert.match(notice, /remplis DEMO_KEY/);
+  assert.ok(readdirSync(INBOX).some((f) => f.startsWith("coffre-app-demo-")), "le dot est prévenu par sa boîte");
   assert.ok(readFileSync(join(dir, ".apps", "demo", "src", "server.js")), "une copie figée, hors de portée du dot");
 
   const outils = (path, token = "jeton-outils") => call(`/_vault/outils/${path}`, { headers: { "x-outils-token": token } });
@@ -519,4 +534,21 @@ test("apps : mise en service par le cadre, accord en remplissant le secret, port
   assert.equal(await connect(`127.0.0.1:${servicePort}`, "app-demo", id), 200);
   assert.equal(await connect("127.0.0.1:1", "app-demo", id), 403, "un serveur hors de son manifeste");
   assert.equal(await connect(`127.0.0.1:${servicePort}`, "app-demo", "faux"), 403, "une identité fausse retombe aux règles du dot (adresse privée refusée)");
+
+  // Une modification qui fait fuir le secret : refusée, et l'ancienne version reste en service.
+  const servedHash = (await state()).hash;
+  writeFileSync(join(app, "server.js"), "// FUITE : renvoie la clé\n");
+  assert.equal((await post("app", { name: "demo" })).status, 202);
+  for (let i = 0; i < 50 && (await state()).candidate?.status !== "refusée"; i += 1) await new Promise((r) => setTimeout(r, 100));
+  const after = await state();
+  assert.equal(after.status, "active");
+  assert.equal(after.hash, servedHash, "toujours l'ancienne version");
+  assert.match(after.candidate.review.raisons.join(" "), /renvoie DEMO_KEY/);
+  const refusal = readdirSync(INBOX).filter((f) => f.startsWith("coffre-app-demo-")).map((f) => readFileSync(join(INBOX, f), "utf8")).join("\n");
+  assert.match(refusal, /défavorable[\s\S]*renvoie DEMO_KEY/, "le dot reçoit les raisons");
+
+  // La personne coupe l'app depuis sa machine.
+  assert.match((await admin("/apps/remove", { method: "POST", body: JSON.stringify({ name: "demo" }) })).message, /coupée/);
+  assert.deepEqual((await (await outils("apps")).json()).apps, []);
+  assert.equal(await state(), undefined);
 });

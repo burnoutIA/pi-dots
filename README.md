@@ -122,6 +122,7 @@ Toutes les commandes d'un dot acceptent, en premier argument :
 | `./dot send fichier "…"` | lui déposer un fichier |
 | `./dot livrables` | ce qu'il a produit pour toi |
 | `./dot secret` | répondre à une demande de secret du coffre |
+| `./dot apps` | les apps du dot, leur état et l'avis du relecteur ; `./dot apps couper <nom>` en arrête une |
 | `./dot quarantaine` | décider de ce que le coffre a mis de côté après un contenu suspect |
 | `./dot veilleur install` | le veilleur : allumer / éteindre les dots depuis Telegram (voir plus bas) |
 | `./dot suivre` | le run de travail en cours, en direct |
@@ -146,6 +147,7 @@ Valeurs par défaut entre parenthèses :
 | `DOT_RECHECK_MINUTES` | en autonomie `libre`, un objectif dont le plan n'a rien changé n'est réexaminé qu'après ce délai (60) |
 | `DOT_RUN_MINUTES` | durée maximale d'un run de travail (30) |
 | `DOT_APP_MAX_CHARS` | taille maximale du code d'une app, en caractères (50000) |
+| `DOT_REVIEW_PROVIDER`, `DOT_REVIEW_MODEL` | le modèle qui relit les apps avant leur mise en service (par défaut, celui du dot) |
 | `DOT_EXPOSED_IDLE_MINUTES` | une conversation qui a lu un contenu suspect repart d'une conversation neuve après ce temps sans échange (30) |
 | `DOT_AUTONOMY` | `prudent` (par défaut) : seul, un run ne crée ni objectif, ni tâche planifiée, ni veille, il te les propose ; un plan inchangé attend un changement du projet. `libre` : il crée ce qu'il juge utile, et un plan inchangé est réexaminé après `DOT_RECHECK_MINUTES` |
 | `DOT_MODEL_SLOTS` | appels au modèle en même temps, par le coffre (1 ; 0 : pas de file) |
@@ -248,8 +250,12 @@ Les mails (IMAP) ne sont pas du web : le coffre les lit lui-même, en lecture se
 Pour un service qui demande un mot de passe ou une clé, le dot écrit une **app** : un petit serveur MCP qui tourne à part, dans `dot-outils`, et détient lui-même ses secrets. Le dot n'en reçoit que les résultats, par des fonctions précises (`lister_factures`, `lire_mails`…).
 
 - **Le dot la propose** : il écrit son code et son manifeste (ce qu'elle fait, ses fonctions, ses secrets, les serveurs qu'elle joint), puis demande sa mise en service. Le coffre vérifie qu'elle reste lisible : du code source seulement, `DOT_APP_MAX_CHARS` au plus, des dépendances à versions exactes. Il en garde une copie figée, hors de portée du dot.
-- **Tu es prévenu** (Telegram), avec ce que fait l'app et les lignes à ajouter dans `vault.secrets` : `NOM: { value: "", app: <nom> }`.
+- **Un relecteur l'examine** : le modèle du dot (ou `DOT_REVIEW_MODEL`), dans un contexte neuf et sans aucun outil. Il suit chaque secret dans le code, vérifie que l'app fait ce qu'elle annonce et rien d'autre, et juge ses dépendances : leurs vulnérabilités connues (base publique OSV) et leur provenance (un paquet tout récent ou peu utilisé est suspect). Un avis défavorable arrête tout ; le dot reçoit les raisons.
+- **Tu es prévenu** (Telegram), avec ce que fait l'app et l'avis du relecteur. Le coffre a ajouté dans `vault.secrets` une ligne vide par secret, avec un commentaire qui dit quoi y mettre.
 - **Tu donnes ton accord en remplissant ces secrets** sur ta machine, jamais par Telegram. L'app démarre alors, et ses fonctions arrivent chez le dot sans redémarrage. Sans réponse, rien ne se passe.
+- **Une modification par le dot** est relue à son tour ; l'ancienne version tourne jusqu'à un avis favorable. Tu es prévenu de ce qui a changé.
+- **Chaque jour**, les dépendances des apps en service sont revérifiées dans OSV : une vulnérabilité publiée depuis t'est signalée.
+- **`./dot apps`** montre tes apps, leur état et l'avis du relecteur ; `./dot apps couper <nom>` en arrête une.
 - **Une app livrée** : `mail` lit une boîte mail (IMAP) en lecture seule, mails décodés. Le dot l'installe pour ta boîte (une app par boîte) ; tu rattaches ses deux secrets.
 - **Un secret rattaché à une app ne sert plus qu'à elle** : le dot ne peut plus l'utiliser dans ses propres requêtes. Si le même mot de passe sert aussi à autre chose (un agenda chez le même fournisseur, par exemple), ne le rattache que quand cet usage aura lui aussi son app.
 - **Pendant qu'elle tourne**, elle ne reçoit que ses secrets, ne joint que ses serveurs, et ses réponses au dot sont masquées. Une modification de son code par le dot n'a d'effet qu'après une nouvelle demande.

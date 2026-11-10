@@ -17,7 +17,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 LOGS = Path(os.environ.get("DOT_STATE") or Path(__file__).resolve().parent.parent / "state") / "logs"
-PROBLEMS = {"telegram.conflict", "notify.blocked", "model.down", "model.up", "loop.suspect", "run.capped", "todo.stuck", "heartbeat.error", "pi.exit", "schedule.skipped", "net.denied", "net.error", "oauth.error", "injection.suspect", "injection.detector", "injection.held", "injection.held.lost", "injection.signal", "injection.reverted", "injection.guard", "injection.apply.failed", "app.refused", "app.failed", "app.exit", "app.secret.denied", "outils.vault"}
+PROBLEMS = {"telegram.conflict", "notify.blocked", "model.down", "model.up", "loop.suspect", "run.capped", "todo.stuck", "heartbeat.error", "pi.exit", "schedule.skipped", "net.denied", "net.error", "oauth.error", "injection.suspect", "injection.detector", "injection.held", "injection.held.lost", "injection.signal", "injection.reverted", "injection.guard", "injection.apply.failed", "app.refused", "app.failed", "app.exit", "app.secret.denied", "outils.vault", "app.cve", "app.review.error"}
 
 
 def hour(iso: str) -> str:
@@ -100,8 +100,18 @@ def describe(e) -> str:
     if t == "skills.broken":
         return f"⚠ skills non chargés (en-tête manquant) : {', '.join(e.get('skills') or [])}"
     if t == "app.requested":
-        missing = e.get("missing") or []
-        return f"🧩 app {e.get('app')} : cadre respecté" + (f", en attente de ses secrets ({', '.join(missing)})" if missing else ", secrets remplis")
+        return f"🧩 app {e.get('app')} : cadre respecté, en relecture"
+    if t == "app.review.start":
+        return f"🔎 app {e.get('app')} : relecture ({e.get('model')})"
+    if t == "app.review":
+        reasons = e.get("raisons") or []
+        return f"🔎 app {e.get('app')} : relecture {e.get('verdict')}" + (f" · {short('; '.join(reasons), 200)}" if reasons else "")
+    if t == "app.review.error":
+        return f"⚠ app {e.get('app')} : relecture en erreur · {short(e.get('error'), 150)}"
+    if t == "app.cve":
+        return f"⚠ app {e.get('app')} : vulnérabilité publiée · {short(', '.join(e.get('vulns') or []), 200)}"
+    if t == "app.removed":
+        return f"🧩 app {e.get('app')} coupée par la personne"
     if t == "app.refused":
         return f"🧩 app {e.get('app')} refusée : {short(e.get('reason'), 150)}"
     if t == "app.start":

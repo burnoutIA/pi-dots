@@ -55,13 +55,17 @@ export function readVault(file) {
 // Le coffre n'écrit que ce qu'il change : les secrets nommés dans `secrets`, et sa demande en cours
 // (`pending`, null pour l'effacer). Il ne retire jamais un secret, ne touche ni à `allow` ni au reste
 // du fichier : ce que la personne a écrit à la main pendant ce temps est gardé, commentaires compris.
-export function patchVault(file, { secrets = {}, pending } = {}) {
+export function patchVault(file, { secrets = {}, pending, comments = {} } = {}) {
   const text = readFileSync(file, "utf8");
   // Un fichier mal formé (la personne est peut-être en train de l'écrire) n'est jamais réécrit.
   const { body } = parse(text);
   const current = body.toJS()?.vault?.secrets ?? {};
   for (const [name, secret] of Object.entries(secrets)) {
-    if (JSON.stringify(current[name]) !== JSON.stringify(secret)) body.setIn(["vault", "secrets", name], body.createNode(secret, { flow: true }));
+    if (JSON.stringify(current[name]) === JSON.stringify(secret)) continue;
+    const node = body.createNode(secret, { flow: true });
+    // Un commentaire en bout de ligne : ce qu'il faut y mettre, pour la personne.
+    if (comments[name]) node.comment = ` ${String(comments[name]).replace(/\s+/g, " ")}`;
+    body.setIn(["vault", "secrets", name], node);
   }
   if (pending) body.setIn(["vault", "_pending"], pending);
   else if (pending === null && body.hasIn(["vault", "_pending"])) body.deleteIn(["vault", "_pending"]);
@@ -95,7 +99,7 @@ export function modelProviders(model) {
     const upstream = (old ? `${old[1].toLowerCase()}://${old[2]}` : base).replace(/\/$/, "");
     const key = p.apiKey === undefined || p.apiKey === null ? "" : String(p.apiKey);
     const secret = KEY_NAME.exec(key)?.[1];
-    out[name] = { upstream, ...(secret ? { secret } : key ? { key } : {}) };
+    out[name] = { upstream, ...(secret ? { secret } : key ? { key } : {}), ...(p.api ? { api: String(p.api) } : {}) };
   }
   return out;
 }

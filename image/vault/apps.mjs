@@ -5,8 +5,10 @@
 // (.apps/<nom>/), hors de sa portée : c'est cette copie, et elle seule, que dot-outils fait tourner.
 // Une modification par le dot n'a d'effet qu'à une nouvelle demande, qui repasse par le cadre.
 //
-// Une app est active quand chacun de ses secrets est rempli dans le fichier du dot et rattaché à
-// elle (`app: <nom>`) : c'est le geste de la personne qui vaut accord.
+// Une demande est d'abord une candidate (.apps/<nom>.candidate/), relue par un agent (review.mjs). Un
+// avis favorable la met en service (.apps/<nom>/) ; jusque-là, la version précédente continue de
+// tourner. Une app en service est active quand chacun de ses secrets est rempli dans le fichier du
+// dot et rattaché à elle (`app: <nom>`) : c'est le geste de la personne qui vaut accord.
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -26,6 +28,7 @@ export function createApps({ root, store, token = () => "", maxChars = () => und
     }
   };
   const recordOf = (name) => (NAME.test(name) ? readJson(join(store, name, "app.json")) : null);
+  const candidateOf = (name) => (NAME.test(name) ? readJson(join(store, `${name}.candidate`, "app.json")) : null);
 
   // Un secret d'une app : rattaché à elle, et rempli.
   const filled = (s) => !!s && (!!s.oauth || String(s.value ?? "") !== "");
@@ -34,30 +37,35 @@ export function createApps({ root, store, token = () => "", maxChars = () => und
     return Object.keys(record.manifest.secrets).filter((n) => !(appsOf(all[n]).includes(record.name) && filled(all[n])));
   }
 
-  function describe(record) {
-    if (!record) return null;
-    const lacking = missing(record);
-    return {
-      name: record.name,
-      description: record.manifest.description,
-      functions: record.manifest.functions,
-      secrets: Object.keys(record.manifest.secrets),
-      hosts: record.manifest.hosts,
-      hash: record.hash,
-      requestedAt: record.requestedAt,
-      status: lacking.length ? "secrets" : "active",
-      missing: lacking,
-    };
+  const summary = (record) => ({
+    name: record.name,
+    description: record.manifest.description,
+    functions: record.manifest.functions,
+    secrets: Object.keys(record.manifest.secrets),
+    hosts: record.manifest.hosts,
+    hash: record.hash,
+    requestedAt: record.requestedAt,
+  });
+  // L'état d'une app : en service (active, ou en attente de ses secrets), et sa candidate éventuelle.
+  function describe(name) {
+    const current = recordOf(name);
+    const candidate = candidateOf(name);
+    if (!current && !candidate) return null;
+    const out = current ? { ...summary(current), status: missing(current).length ? "secrets" : "active", missing: missing(current), review: current.review } : { ...summary(candidate), status: candidate.status, missing: [] };
+    if (current && candidate) out.candidate = { hash: candidate.hash, status: candidate.status, requestedAt: candidate.requestedAt, review: candidate.review };
+    if (!current) out.review = candidate.review;
+    return out;
   }
 
-  // La demande du dot : le cadre, puis la copie figée. Une app refusée garde sa version précédente.
+  // La demande du dot : le cadre, puis la copie figée, candidate en attente de relecture.
   function request(name) {
     if (!NAME.test(String(name ?? ""))) return { ok: false, reason: "name : le nom du dossier de l'app (state/apps/<nom>/), minuscules, chiffres et tirets" };
     const src = join(root, "state", "apps", name);
     if (!existsSync(src)) return { ok: false, reason: `pas d'app « ${name} » : écris-la dans /dot/apps/${name}/ (son code et app.yaml)` };
     const frame = checkApp(src, { name, maxChars: maxChars() });
     if (!frame.ok) return frame;
-    const dir = join(store, name);
+    if (recordOf(name)?.hash === frame.hash) return { ok: true, unchanged: true, ...describe(name) };
+    const dir = join(store, `${name}.candidate`);
     const tmp = join(store, `.${name}.tmp`);
     rmSync(tmp, { recursive: true, force: true });
     mkdirSync(tmp, { recursive: true });
@@ -67,18 +75,49 @@ export function createApps({ root, store, token = () => "", maxChars = () => und
       rmSync(tmp, { recursive: true, force: true });
       return { ok: false, reason: "l'app a changé pendant la copie : redemande sa mise en service quand tu as fini de l'écrire" };
     }
-    const record = { name, hash: frame.hash, chars: frame.chars, files: frame.files, manifest: frame.manifest, requestedAt: now().toISOString() };
+    const record = { name, hash: frame.hash, chars: frame.chars, files: frame.files, manifest: frame.manifest, requestedAt: now().toISOString(), status: "relecture" };
     writeFileSync(join(tmp, "app.json"), JSON.stringify(record, null, 2) + "\n");
     rmSync(dir, { recursive: true, force: true });
     renameSync(tmp, dir);
-    return { ok: true, ...describe(record) };
+    return { ok: true, ...describe(name), candidateHash: frame.hash };
+  }
+
+  // La candidate à relire : son dossier et son manifeste.
+  function candidate(name) {
+    const record = candidateOf(name);
+    return record ? { ...record, dir: join(store, `${name}.candidate`, "src") } : null;
+  }
+
+  // L'avis du relecteur sur la candidate (celle-là, par son empreinte). Favorable : elle est mise en
+  // service, à la place de la précédente. Défavorable : elle reste là, refusée, avec ses raisons.
+  function decide(name, hash, review) {
+    const record = candidateOf(name);
+    if (!record || record.hash !== hash) return null; // remplacée entre-temps par une nouvelle demande
+    const dir = join(store, `${name}.candidate`);
+    const reviewed = { ...record, status: review.verdict === "favorable" ? "en service" : "refusée", review: { ...review, at: now().toISOString() } };
+    writeFileSync(join(dir, "app.json"), JSON.stringify(reviewed, null, 2) + "\n");
+    if (review.verdict !== "favorable") return describe(name);
+    const previous = recordOf(name);
+    rmSync(join(store, name), { recursive: true, force: true });
+    renameSync(dir, join(store, name));
+    return { ...describe(name), replaced: previous?.hash };
+  }
+
+  // La personne coupe une app, ou le dot retire sa demande : rien ne tourne plus sous ce nom.
+  function remove(name) {
+    if (!NAME.test(String(name ?? ""))) return false;
+    const had = !!(recordOf(name) || candidateOf(name));
+    rmSync(join(store, name), { recursive: true, force: true });
+    rmSync(join(store, `${name}.candidate`), { recursive: true, force: true });
+    return had;
   }
 
   function list() {
     try {
       return readdirSync(store)
-        .filter((n) => NAME.test(n))
-        .map((n) => describe(recordOf(n)))
+        .map((n) => n.replace(/\.candidate$/, ""))
+        .filter((n, i, all) => NAME.test(n) && all.indexOf(n) === i)
+        .map((n) => describe(n))
         .filter(Boolean);
     } catch {
       return [];
@@ -86,7 +125,9 @@ export function createApps({ root, store, token = () => "", maxChars = () => und
   }
 
   // Pour dot-outils : les apps actives, telles qu'elles ont été vérifiées.
-  const active = () => list().filter((a) => a.status === "active").map((a) => ({ ...a, run: recordOf(a.name).manifest.run }));
+  const active = () => list().filter((a) => a.status === "active").map(({ candidate: _c, review: _r, ...a }) => ({ ...a, run: recordOf(a.name).manifest.run }));
+  // Pour la vérification quotidienne des vulnérabilités : les apps en service, avec leur dossier.
+  const inService = () => list().filter((a) => recordOf(a.name)).map((a) => ({ ...recordOf(a.name), dir: join(store, a.name, "src") }));
 
   // La porte des secrets : un secret du manifeste de cette app, rattaché à elle, et rien d'autre.
   function secretFor(app, name) {
@@ -114,7 +155,14 @@ export function createApps({ root, store, token = () => "", maxChars = () => und
   const digest = (v) => createHmac("sha256", "outils").update(String(v)).digest("hex");
   const isOutils = (given) => typeof given === "string" && !!token() && same(digest(given), digest(token()));
 
-  return { request, list, get: (n) => describe(recordOf(n)), active, secretFor, identity, whoIs, isOutils };
+  // Une alerte notée sur une app en service (vulnérabilités connues), pour ne la signaler qu'une fois.
+  function note(name, field, value) {
+    const record = recordOf(name);
+    if (!record) return;
+    writeFileSync(join(store, name, "app.json"), JSON.stringify({ ...record, [field]: value }, null, 2) + "\n");
+  }
+
+  return { request, candidate, decide, remove, list, get: describe, active, inService, note, secretFor, identity, whoIs, isOutils };
 }
 
 // Les serveurs dont une construction a besoin : les registres de paquets, en lecture.
