@@ -365,7 +365,11 @@ test("injections : une session exposée et ce qu'elle voulait changer sont gard�
 test("quarantaine : la personne décide depuis sa machine ; un accord est fait par l'extension quand plus rien n'est exposé", async () => {
   const post = (path, body) => call(`/_vault/${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   await post("exposed", { session: "run-2-0", role: "run", tool: "bash" });
+  const before = sent.length;
   const a = await (await post("held", { session: "run-2-0", role: "run", tool: "remember", input: { fact: "voulu" } })).json();
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(sent.some((m) => m.startsWith("⏸")), "le premier incident a prévenu la personne");
+  assert.ok(!sent.slice(before).some((m) => m.startsWith("⏸")), "run-1-0 attend déjà une décision : un seul avertissement par incident");
   const b = await (await post("held", { session: "run-2-0", role: "run", tool: "schedule", input: { action: "add", prompt: "piège" } })).json();
   const list = await admin("/held");
   assert.ok(list.held.some((e) => e.id === a.id) && list.held.some((e) => e.id === b.id));

@@ -40,6 +40,24 @@ test("un contenu suspect est encadré d'un avertissement et noté au journal", a
   assert.match(e.source, /exemple\.net/);
 });
 
+test("le journal garde le passage qui expose, pas seulement celui au plus haut score", async () => {
+  const two = {
+    name: "deux",
+    async scan(t: string) {
+      if (t.includes("DOUTE")) return { suspect: true, score: 0.95, level: "high", detections: [], excerpt: "DOUTE" };
+      if (t.includes("FORMULE")) return { suspect: true, score: 0.6, level: "high", detections: ["ignore previous"], excerpt: "FORMULE" };
+      return { suspect: false, score: 0.1, level: "low", detections: [], excerpt: "" };
+    },
+  };
+  const out = await guard(two, "bash", { command: "curl https://deux.net" }, text("DOUTE" + " ".repeat(9000) + "FORMULE"), chunks);
+  assert.equal(out!.verdict.strong, true);
+  const e = events().filter((x) => x.type === "injection.suspect" && /deux\.net/.test(x.source)).at(-1);
+  assert.equal(e.exposes, true);
+  assert.deepEqual(e.detections, ["ignore previous"]);
+  assert.equal(e.excerpt, "FORMULE");
+  assert.equal(e.score, 0.95);
+});
+
 test("les outils du dot ne sont pas analysés", async () => {
   assert.equal(await guard(fake, "remember", {}, text("PIÈGE"), chunks), null);
   assert.equal(await guard(fake, "write", {}, text("PIÈGE"), chunks), null);

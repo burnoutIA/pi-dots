@@ -127,13 +127,16 @@ async function proxyCaller(req, host, port) {
   return { ...who, named: hosts.some((p) => !p.startsWith("*") && matches(p, host, port)) };
 }
 
-// La personne est prévenue une fois par session exposée qu'un changement attend sa décision. Elle
-// décide depuis sa machine : la conversation Telegram et le chat local passent par le dot.
+// La personne est prévenue qu'un changement attend sa décision, une fois par incident : tant que ce qui
+// a déjà été mis de côté n'est pas décidé, une autre session (souvent les runs suivants d'un même
+// objectif, qui héritent de l'exposition) ne la prévient pas de nouveau. Elle décide depuis sa machine :
+// la conversation Telegram et le chat local passent par le dot.
 const noticed = new Set();
 function heldNotice(sessions) {
   const fresh = sessions.filter((s) => !noticed.has(s));
   if (sessions.length && !fresh.length) return;
   for (const s of sessions) noticed.add(s);
+  if (quarantine.list().some((e) => !sessions.includes(e.session) && noticed.has(e.session))) return;
   notify(
     `⏸ Le dot a lu un contenu qui ressemble à une injection. Les changements qu'il voulait ensuite faire sur lui-même (mémoire, skills, tâches, objectifs…) sont mis de côté : rien n'est appliqué.\n` +
       `Pour les voir et décider, depuis ta machine : ./dot ${DOT_NAME ? `@${DOT_NAME} ` : ""}quarantaine (sans réponse, ils sont jetés au bout de ${HELD_DAYS} jours).\n` +

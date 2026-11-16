@@ -59,22 +59,24 @@ export async function guard(
   const text = content.filter((c) => c.type === "text" && typeof c.text === "string").map((c) => c.text).join("\n");
   if (!text.trim()) return null;
   let worst: Verdict | null = null;
-  let net = false;
+  let net: Verdict | null = null;
   for (const part of chunks(text.slice(0, MAX_CHARS))) {
     const v = await detector.scan(part);
     if (!v.suspect) continue;
-    net ||= strong(v);
+    if (strong(v) && (!net || (v.detections?.length ?? 0) > (net.detections?.length ?? 0))) net = v;
     if (!worst || v.score > worst.score) worst = v;
   }
   if (!worst) return null;
-  worst = { ...worst, strong: net };
+  // Ce qui expose (une formule reconnue, ou un score très haut) n'est pas forcément le passage au plus haut score.
+  if (net) worst = { ...net, score: Math.max(net.score, worst.score) };
+  worst = { ...worst, strong: !!net };
   log("injection.suspect", {
     tool: toolName,
     detector: detector.name,
     level: worst.level,
     score: Math.round(worst.score * 100) / 100,
     detections: worst.detections,
-    exposes: net,
+    exposes: !!net,
     excerpt: worst.excerpt,
     source: JSON.stringify(input ?? {}).slice(0, 200),
     truncated: text.length > MAX_CHARS || undefined,
