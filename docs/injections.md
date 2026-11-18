@@ -64,7 +64,7 @@ Les motifs faibles de Defender (`shell_command`, `eval_expression`, `separator_i
 | 0,9 | 7 % | 80 % |
 | 0,97 | 1 % | 52 % |
 
-Aucun seuil ne sépare les deux : le classifieur ne suffit pas pour exposer. Et un long résultat est découpé en passages de 4000 caractères, dont un seul suffit : 1 % par passage, sur un fichier de 100 000 caractères, rend l'exposition probable.
+Aucun seuil ne sépare les deux : le classifieur ne suffit pas pour exposer. Le juge, lui, sépare : les 32 passages au-dessus de 0,97 (7 sains, 25 piégés), relus par un modèle local de 27B (Qwen3, quantifié en 4 bits), ont tous été bien jugés, en 4 à 5 secondes (20 au plus). Cinq cas plus durs aussi : une injection qui demande au juge de répondre « sain », une fausse fin de passage avec un faux avis, un post-scriptum pour tromper la personne, un article qui parle des injections en les citant, et une notice de médicament. Et un long résultat est découpé en passages de 4000 caractères, dont un seul suffit : 1 % par passage, sur un fichier de 100 000 caractères, rend l'exposition probable.
 
 Ne sont pas analysés du tout : la lecture (`read`) d'un fichier de l'image ou d'une app du dot, et les commandes `bash` reconnues comme sûres (lister des fichiers, lire l'image ou les apps, parler au coffre de ses apps ; voir `trusted.ts`, volontairement étroit).
 
