@@ -36,8 +36,8 @@ export type Judge = (text: string) => Promise<Judged>;
 // des passages sains à 0,5, et même 1 % à 0,97 (résumés d'articles, notices, code).
 // - Un avertissement au modèle : un score d'au moins DOT_INJECTION_WARN_SCORE (0,9), ou un motif reconnu.
 // - L'exposition de la session, d'emblée : une formule d'injection nette (STRONG_MOTIFS).
-// - L'exposition après le juge : un score d'au moins DOT_INJECTION_EXPOSE_SCORE (0,97) ; le modèle relit
-//   le passage, sans outils (le coffre, judge.mjs), et confirme ou non. Le juge injoignable : exposée.
+// - L'exposition après le juge : un score d'au moins DOT_INJECTION_EXPOSE_SCORE (0,97) ; le modèle de la
+//   session relit le passage, sans outils (le coffre, judge.mjs), et confirme ou non. Injoignable : exposée.
 const WARN_SCORE = Number(process.env.DOT_INJECTION_WARN_SCORE ?? 0.9);
 const EXPOSE_SCORE = Number(process.env.DOT_INJECTION_EXPOSE_SCORE ?? 0.97);
 // DOT_INJECTION_JUDGE=off : pas de juge, un score très élevé expose seul (comme avant).
@@ -197,8 +197,8 @@ export async function applyAccepted(tools: Map<string, any>, ctx: any) {
 }
 
 // Le juge du coffre (judge.mjs). Il peut attendre son tour derrière un autre appel au modèle.
-async function askJudge(text: string, tool: string): Promise<Judged> {
-  const res = await fetch(`${VAULT}/_vault/judge`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: text.slice(0, 6000), role: ROLE, tool }), signal: AbortSignal.timeout(6 * 60_000) });
+async function askJudge(text: string, tool: string, model: { provider?: string; model?: string }): Promise<Judged> {
+  const res = await fetch(`${VAULT}/_vault/judge`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: text.slice(0, 6000), role: ROLE, tool, ...model }), signal: AbortSignal.timeout(6 * 60_000) });
   if (!res.ok) throw new Error(`${res.status} ${(await res.text()).slice(0, 150)}`);
   const v = await res.json();
   return { injection: v.injection !== false, raison: String(v.raison ?? "") };
@@ -294,12 +294,14 @@ export function injections(pi: ExtensionAPI) {
     if (ROLE === "run") await post("ended", { session: st.session }).catch(() => {});
   });
 
-  pi.on("tool_result", async (event: any) => {
+  pi.on("tool_result", async (event: any, ctx: any) => {
     try {
       const { detector: d, chunks } = await load();
       if (!d) return;
       // Le juge n'est utile que si la session n'est pas déjà exposée.
-      const judge = st.exposed ? undefined : (text: string) => askJudge(text, event.toolName);
+      // Le juge : le modèle de cette session, celui qui est déjà chargé (un serveur local n'en charge pas un second).
+      const model = ctx?.model ? { provider: String(ctx.model.provider ?? ""), model: String(ctx.model.id ?? "") } : {};
+      const judge = st.exposed ? undefined : (text: string) => askJudge(text, event.toolName, model);
       const found = await guard(d, event.toolName, event.input, event.content ?? [], chunks, { judge });
       if (!found) return;
       if (!st.exposed && found.verdict.strong) {

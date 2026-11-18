@@ -49,7 +49,7 @@ const { injections, prepareRun, applyAccepted, idleExposed } = await import(`${s
 const handlers: Record<string, (e: any) => any> = {};
 injections({ on: (name: string, fn: any) => (handlers[name] = fn) });
 await handlers.session_start({ reason: "startup" });
-const result = (text: string, toolName = "bash") => handlers.tool_result({ toolName, input: { command: "curl x" }, content: [{ type: "text", text }] });
+const result = (text: string, toolName = "bash") => handlers.tool_result({ toolName, input: { command: "curl x" }, content: [{ type: "text", text }] }, { model: { provider: "local", id: "charge-en-ce-moment" } });
 const call = (toolName: string, input: any) => handlers.tool_call({ toolName, input });
 
 test("avant toute exposition, rien n'est mis de côté", async () => {
@@ -70,6 +70,7 @@ test("un passage très suspect sans formule nette : le juge décide", async () =
   assert.match(sain.content[0].text, /contenu suspect/, "averti quand même");
   assert.equal(judged.length, 1);
   assert.equal(judged[0].role, "conversation");
+  assert.deepEqual([judged[0].provider, judged[0].model], ["local", "charge-en-ce-moment"], "le modèle de la session");
   assert.match(judged[0].text, /résumé d'article/, "le juge lit le passage");
   assert.equal(calls.filter((c) => c.path === "/_vault/exposed").length, 0, "jugé sain : pas exposée");
 });

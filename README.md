@@ -153,7 +153,7 @@ Valeurs par défaut entre parenthèses :
 | `DOT_APP_MAX_CHARS` | taille maximale du code d'une app, en caractères (50000) |
 | `DOT_REVIEW_PROVIDER`, `DOT_REVIEW_MODEL` | le modèle qui relit les apps avant leur mise en service (par défaut, celui du dot) |
 | `DOT_INJECTION_WARN_SCORE` | le score du détecteur à partir duquel le dot est averti qu'un contenu est suspect (0.9) |
-| `DOT_INJECTION_EXPOSE_SCORE` | le score à partir duquel un contenu suspect, sans formule d'injection nette, est relu par le juge (le modèle de relecture, sans outils), qui dit s'il expose la session (0.97) |
+| `DOT_INJECTION_EXPOSE_SCORE` | le score à partir duquel un contenu suspect, sans formule d'injection nette, est relu par le juge (le modèle de la session, déjà chargé, sans outils), qui dit s'il expose la session (0.97) |
 | `DOT_INJECTION_JUDGE` | `off` : pas de juge, ce score expose seul |
 | `DOT_EXPOSED_IDLE_MINUTES` | une conversation qui a lu un contenu suspect repart d'une conversation neuve après ce temps sans échange (30) |
 | `DOT_AUTONOMY` | `prudent` (par défaut) : seul, un run ne crée ni objectif, ni tâche planifiée, ni veille, il te les propose ; un plan inchangé attend un changement du projet. `libre` : il crée ce qu'il juge utile, et un plan inchangé est réexaminé après `DOT_RECHECK_MINUTES` |

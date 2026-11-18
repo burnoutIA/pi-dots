@@ -182,15 +182,18 @@ function queueReview(name, hash) {
   return reviewing;
 }
 
-// Le juge des injections (judge.mjs) : le même modèle que le relecteur, à son tour dans la file.
-async function runJudge(text, role) {
-  const p = providers[REVIEW_PROVIDER()];
-  if (!p || !REVIEW_MODEL()) throw new Error(`pas de modèle pour juger (fournisseur « ${REVIEW_PROVIDER()} », modèle « ${REVIEW_MODEL()} »)`);
+// Le juge des injections (judge.mjs) : le modèle de la session qui a lu le passage (déjà chargé, s'il
+// est local), sinon celui du relecteur ; à son tour dans la file.
+async function runJudge(text, role, session = {}) {
+  const name = session.provider && providers[session.provider] && session.model ? session.provider : REVIEW_PROVIDER();
+  const id = name === session.provider ? session.model : REVIEW_MODEL();
+  const p = providers[name];
+  if (!p || !id) throw new Error(`pas de modèle pour juger (fournisseur « ${name} », modèle « ${id} »)`);
   const key = p.secret ? (filled(vault.secrets[p.secret]) ? await valueOf(p.secret) : "") : (p.key ?? "");
   const { promise } = gate.enabled ? gate.acquire(role === "run" ? "worker" : "conversation") : { promise: Promise.resolve({ release() {} }) };
   const turn = await promise;
   try {
-    return await judge({ model: { upstream: p.upstream, api: p.api, key, model: REVIEW_MODEL() }, text });
+    return { ...(await judge({ model: { upstream: p.upstream, api: p.api, key, model: id }, text })), model: `${name}/${id}` };
   } finally {
     turn.release();
   }
@@ -884,8 +887,8 @@ async function control(req, res, path) {
     const text = String(body.text ?? "");
     if (!text.trim() || text.length > MAX_JUDGE_CHARS) return reply(res, 400, `text : de 1 à ${MAX_JUDGE_CHARS} caractères`);
     try {
-      const v = await runJudge(text, String(body.role ?? ""));
-      log("injection.judged", { by: body.role, tool: String(body.tool ?? "").slice(0, 60), injection: v.injection, raison: v.raison });
+      const v = await runJudge(text, String(body.role ?? ""), { provider: String(body.provider ?? ""), model: String(body.model ?? "") });
+      log("injection.judged", { by: body.role, tool: String(body.tool ?? "").slice(0, 60), model: v.model, injection: v.injection, raison: v.raison });
       return reply(res, 200, v);
     } catch (error) {
       log("injection.judged", { by: body.role, tool: String(body.tool ?? "").slice(0, 60), error: String(error?.message ?? error).slice(0, 200) });
