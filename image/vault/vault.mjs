@@ -29,6 +29,7 @@ import { createQuarantine } from "./quarantine.mjs";
 import { createGuard } from "./guard.mjs";
 import { BUILD_HOSTS, appsOf, createApps } from "./apps.mjs";
 import { dependencies, review, vulnerabilities } from "./review.mjs";
+import { MAX_JUDGE_CHARS, judge } from "./judge.mjs";
 
 const CONFIG_FILE = process.env.VAULT_CONFIG ?? "/vault/dot.dot";
 // Le même fichier, vu de la machine : pour dire à la personne où il est.
@@ -179,6 +180,20 @@ let reviewing = Promise.resolve();
 function queueReview(name, hash) {
   reviewing = reviewing.then(() => runReview(name, hash)).catch((error) => log("app.review.error", { app: name, error: String(error?.message ?? error).slice(0, 300) }));
   return reviewing;
+}
+
+// Le juge des injections (judge.mjs) : le même modèle que le relecteur, à son tour dans la file.
+async function runJudge(text, role) {
+  const p = providers[REVIEW_PROVIDER()];
+  if (!p || !REVIEW_MODEL()) throw new Error(`pas de modèle pour juger (fournisseur « ${REVIEW_PROVIDER()} », modèle « ${REVIEW_MODEL()} »)`);
+  const key = p.secret ? (filled(vault.secrets[p.secret]) ? await valueOf(p.secret) : "") : (p.key ?? "");
+  const { promise } = gate.enabled ? gate.acquire(role === "run" ? "worker" : "conversation") : { promise: Promise.resolve({ release() {} }) };
+  const turn = await promise;
+  try {
+    return await judge({ model: { upstream: p.upstream, api: p.api, key, model: REVIEW_MODEL() }, text });
+  } finally {
+    turn.release();
+  }
 }
 
 async function runReview(name, hash) {
@@ -857,6 +872,24 @@ async function control(req, res, path) {
       return reply(res, 200, { id: e.id });
     } catch (error) {
       return reply(res, error.status ?? 500, error.message);
+    }
+  }
+  if (req.method === "POST" && path === "judge") {
+    let body;
+    try {
+      body = await readBody(req);
+    } catch {
+      return reply(res, 400, "corps JSON attendu");
+    }
+    const text = String(body.text ?? "");
+    if (!text.trim() || text.length > MAX_JUDGE_CHARS) return reply(res, 400, `text : de 1 à ${MAX_JUDGE_CHARS} caractères`);
+    try {
+      const v = await runJudge(text, String(body.role ?? ""));
+      log("injection.judged", { by: body.role, tool: String(body.tool ?? "").slice(0, 60), injection: v.injection, raison: v.raison });
+      return reply(res, 200, v);
+    } catch (error) {
+      log("injection.judged", { by: body.role, tool: String(body.tool ?? "").slice(0, 60), error: String(error?.message ?? error).slice(0, 200) });
+      return reply(res, 502, String(error?.message ?? error));
     }
   }
   if (req.method === "GET" && path === "held") return reply(res, 200, { held: quarantine.list() });

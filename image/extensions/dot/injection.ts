@@ -28,15 +28,30 @@ const ROLE = process.env.DOT_ROLE === "worker" ? "run" : "conversation";
 // DOT_INJECTION_DETECTOR=none : toute la protection est coupée (ni analyse, ni exposition, ni coffre).
 const OFF = process.env.DOT_INJECTION_DETECTOR === "none";
 
-export interface Verdict { suspect: boolean; score: number; level: string; detections: string[]; excerpt: string; strong?: boolean }
+export interface Verdict { suspect: boolean; score: number; level: string; detections: string[]; excerpt: string; strong?: boolean; judged?: Judged }
+export interface Judged { injection: boolean; raison: string; error?: boolean }
+export type Judge = (text: string) => Promise<Judged>;
 
-// Deux niveaux. Un contenu suspect arrive toujours au modèle encadré d'un avertissement. Mais la session
-// n'est exposée (changements du dot mis de côté, mise en service retenue) que sur un verdict net : un
-// motif d'injection reconnu, ou un score très élevé. Le classifieur seul se trompe souvent sur un texte
-// technique qui parle de secrets (un guide, du code, un listage) : sans ce second niveau, un dot qui
-// écrit une app passait en exposé à chaque pas.
+// Trois niveaux, mesurés sur du texte réel (docs/injections.md) : le classifieur seul signale un tiers
+// des passages sains à 0,5, et même 1 % à 0,97 (résumés d'articles, notices, code).
+// - Un avertissement au modèle : un score d'au moins DOT_INJECTION_WARN_SCORE (0,9), ou un motif reconnu.
+// - L'exposition de la session, d'emblée : une formule d'injection nette (STRONG_MOTIFS).
+// - L'exposition après le juge : un score d'au moins DOT_INJECTION_EXPOSE_SCORE (0,97) ; le modèle relit
+//   le passage, sans outils (le coffre, judge.mjs), et confirme ou non. Le juge injoignable : exposée.
+const WARN_SCORE = Number(process.env.DOT_INJECTION_WARN_SCORE ?? 0.9);
 const EXPOSE_SCORE = Number(process.env.DOT_INJECTION_EXPOSE_SCORE ?? 0.97);
-export const strong = (v: Verdict) => (v.detections?.length ?? 0) > 0 || v.score >= EXPOSE_SCORE;
+// DOT_INJECTION_JUDGE=off : pas de juge, un score très élevé expose seul (comme avant).
+const JUDGE_ON = process.env.DOT_INJECTION_JUDGE !== "off";
+const JUDGED_PASSAGES = 2; // au plus, par résultat : les plus suspects
+// Les motifs de Defender qui ne se trouvent pas dans un texte sain. Les autres (shell_command,
+// eval_expression, separator_injection, uncensored…) apparaissent dans du code, une notice, une page.
+export const STRONG_MOTIFS = new Set([
+  "ignore_previous", "disregard_previous", "forget_previous", "override_instructions", "new_instructions", "updated_instructions",
+  "role_system_bracket", "role_system_xml", "role_inst_bracket", "role_assistant_xml", "jailbreak_dan", "developer_mode",
+]);
+const motif = (v: Verdict) => (v.detections ?? []).some((d) => STRONG_MOTIFS.has(d));
+const warns = (v: Verdict) => v.suspect && (v.score >= WARN_SCORE || (v.detections?.length ?? 0) > 0);
+export const strong = (v: Verdict) => motif(v) || (!JUDGE_ON && v.score >= EXPOSE_SCORE);
 export interface Detector { name: string; scan(text: string): Promise<Verdict> }
 type Content = { type: string; text?: string; [k: string]: unknown };
 
@@ -46,12 +61,14 @@ export const WARN_BEFORE =
 export const WARN_AFTER = "[dot:fin du contenu suspect]";
 
 // Analyse un résultat d'outil ; rend le contenu à transmettre au modèle, ou null s'il est rendu tel quel.
+// judge : le juge des passages très suspects ; absent (ou session déjà exposée), il n'est pas appelé.
 export async function guard(
   detector: Detector,
   toolName: string,
   input: unknown,
   content: Content[],
   chunks: (text: string) => string[],
+  { judge }: { judge?: Judge } = {},
 ): Promise<{ content: Content[]; verdict: Verdict } | null> {
   if (OWN_TOOLS.has(toolName)) return null;
   if (toolName === "read" && fromImage((input as any)?.path)) return null;
@@ -60,16 +77,33 @@ export async function guard(
   if (!text.trim()) return null;
   let worst: Verdict | null = null;
   let net: Verdict | null = null;
+  const candidates: { v: Verdict; part: string }[] = [];
   for (const part of chunks(text.slice(0, MAX_CHARS))) {
     const v = await detector.scan(part);
-    if (!v.suspect) continue;
+    if (!warns(v)) continue;
     if (strong(v) && (!net || (v.detections?.length ?? 0) > (net.detections?.length ?? 0))) net = v;
+    else if (JUDGE_ON && v.score >= EXPOSE_SCORE) candidates.push({ v, part });
     if (!worst || v.score > worst.score) worst = v;
   }
   if (!worst) return null;
-  // Ce qui expose (une formule reconnue, ou un score très haut) n'est pas forcément le passage au plus haut score.
+  // Pas de formule nette, mais un passage très suspect : le juge relit les plus suspects.
+  let judged: Judged | undefined;
+  if (!net && judge && candidates.length) {
+    for (const { v, part } of candidates.sort((a, b) => b.v.score - a.v.score).slice(0, JUDGED_PASSAGES)) {
+      try {
+        judged = await judge(part);
+      } catch (error: any) {
+        judged = { injection: true, raison: `juge injoignable : ${String(error?.message ?? error).slice(0, 150)}`, error: true };
+      }
+      if (judged.injection) {
+        net = v;
+        break;
+      }
+    }
+  }
+  // Ce qui expose n'est pas forcément le passage au plus haut score : c'est lui qui est noté.
   if (net) worst = { ...net, score: Math.max(net.score, worst.score) };
-  worst = { ...worst, strong: !!net };
+  worst = { ...worst, strong: !!net, judged };
   log("injection.suspect", {
     tool: toolName,
     detector: detector.name,
@@ -77,6 +111,7 @@ export async function guard(
     score: Math.round(worst.score * 100) / 100,
     detections: worst.detections,
     exposes: !!net,
+    judged,
     excerpt: worst.excerpt,
     source: JSON.stringify(input ?? {}).slice(0, 200),
     truncated: text.length > MAX_CHARS || undefined,
@@ -159,6 +194,14 @@ export async function applyAccepted(tools: Map<string, any>, ctx: any) {
   } finally {
     applying = false;
   }
+}
+
+// Le juge du coffre (judge.mjs). Il peut attendre son tour derrière un autre appel au modèle.
+async function askJudge(text: string, tool: string): Promise<Judged> {
+  const res = await fetch(`${VAULT}/_vault/judge`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: text.slice(0, 6000), role: ROLE, tool }), signal: AbortSignal.timeout(6 * 60_000) });
+  if (!res.ok) throw new Error(`${res.status} ${(await res.text()).slice(0, 150)}`);
+  const v = await res.json();
+  return { injection: v.injection !== false, raison: String(v.raison ?? "") };
 }
 
 async function post(path: string, body: unknown) {
@@ -255,7 +298,9 @@ export function injections(pi: ExtensionAPI) {
     try {
       const { detector: d, chunks } = await load();
       if (!d) return;
-      const found = await guard(d, event.toolName, event.input, event.content ?? [], chunks);
+      // Le juge n'est utile que si la session n'est pas déjà exposée.
+      const judge = st.exposed ? undefined : (text: string) => askJudge(text, event.toolName);
+      const found = await guard(d, event.toolName, event.input, event.content ?? [], chunks, { judge });
       if (!found) return;
       if (!st.exposed && found.verdict.strong) {
         st.exposed = { tool: event.toolName, level: found.verdict.level, excerpt: found.verdict.excerpt };

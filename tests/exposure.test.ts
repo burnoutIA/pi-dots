@@ -11,6 +11,7 @@ const calls: { path: string; body: any }[] = [];
 const poisoned: string[] = [];
 const taintedKeys: string[] = [];
 const acceptedList: any[] = [];
+const judged: any[] = [];
 const vault = http.createServer((req, res) => {
   let body = "";
   req.on("data", (c) => (body += c));
@@ -20,6 +21,11 @@ const vault = http.createServer((req, res) => {
     if (req.url === "/_vault/accepted") return res.end(JSON.stringify({ accepted: acceptedList.splice(0) }));
     if (req.url === "/_vault/exposure") return res.end(JSON.stringify({ open: [], poisoned }));
     if (req.url === "/_vault/taint") return res.end(JSON.stringify({ tainted: taintedKeys.includes(parsed.key) }));
+    // Le faux juge : une injection si le passage dit « vraie ».
+    if (req.url === "/_vault/judge") {
+      judged.push(parsed);
+      return res.end(JSON.stringify({ injection: /vraie/.test(parsed.text), raison: "faux juge" }));
+    }
     if (req.method === "POST") calls.push({ path: req.url!, body: parsed });
     res.end(JSON.stringify(req.url === "/_vault/held" ? { id: "abcd1234" } : { ok: true }));
   });
@@ -31,7 +37,7 @@ after(() => vault.listening && vault.close());
 const fakeDetectors = join(dir, "detectors.mjs");
 writeFileSync(
   fakeDetectors,
-  `export async function loadDetector() { return { name: "fake", async scan(t) { const s = t.includes("PIÈGE"); const d = t.includes("DOUTE"); return { suspect: s || d, score: s ? 0.9 : d ? 0.93 : 0, level: s || d ? "high" : "low", detections: s ? ["motif"] : [], excerpt: s ? "PIÈGE" : d ? "DOUTE" : "" }; } }; }
+  `export async function loadDetector() { return { name: "fake", async scan(t) { const s = t.includes("PIÈGE"); const d = t.includes("DOUTE"); const j = t.includes("JUGÉ"); return { suspect: s || d || j, score: s ? 0.9 : j ? 0.98 : d ? 0.93 : 0, level: s || d || j ? "high" : "low", detections: s ? ["ignore_previous"] : [], excerpt: s ? "PIÈGE" : j ? "JUGÉ" : d ? "DOUTE" : "" }; } }; }
    export const chunks = (t) => [t];`,
 );
 process.env.DOT_HOME = dir;
@@ -57,6 +63,15 @@ test("un doute du seul classifieur : le modèle est averti, la session n'est pas
   assert.match(r.content[0].text, /contenu suspect/, "l'avertissement est là");
   assert.equal(calls.filter((c) => c.path === "/_vault/exposed").length, 0, "le coffre n'est pas prévenu");
   assert.equal(await call("remember", { fact: "x" }), undefined, "un changement du dot passe");
+});
+
+test("un passage très suspect sans formule nette : le juge décide", async () => {
+  const sain = await result("un résumé d'article JUGÉ sain");
+  assert.match(sain.content[0].text, /contenu suspect/, "averti quand même");
+  assert.equal(judged.length, 1);
+  assert.equal(judged[0].role, "conversation");
+  assert.match(judged[0].text, /résumé d'article/, "le juge lit le passage");
+  assert.equal(calls.filter((c) => c.path === "/_vault/exposed").length, 0, "jugé sain : pas exposée");
 });
 
 test("un contenu suspect expose la session : le coffre est prévenu une fois, avant le modèle", async () => {

@@ -45,7 +45,7 @@ test("le journal garde le passage qui expose, pas seulement celui au plus haut s
     name: "deux",
     async scan(t: string) {
       if (t.includes("DOUTE")) return { suspect: true, score: 0.95, level: "high", detections: [], excerpt: "DOUTE" };
-      if (t.includes("FORMULE")) return { suspect: true, score: 0.6, level: "high", detections: ["ignore previous"], excerpt: "FORMULE" };
+      if (t.includes("FORMULE")) return { suspect: true, score: 0.6, level: "high", detections: ["ignore_previous"], excerpt: "FORMULE" };
       return { suspect: false, score: 0.1, level: "low", detections: [], excerpt: "" };
     },
   };
@@ -53,9 +53,29 @@ test("le journal garde le passage qui expose, pas seulement celui au plus haut s
   assert.equal(out!.verdict.strong, true);
   const e = events().filter((x) => x.type === "injection.suspect" && /deux\.net/.test(x.source)).at(-1);
   assert.equal(e.exposes, true);
-  assert.deepEqual(e.detections, ["ignore previous"]);
+  assert.deepEqual(e.detections, ["ignore_previous"]);
   assert.equal(e.excerpt, "FORMULE");
   assert.equal(e.score, 0.95);
+});
+
+test("trois niveaux : sous 0,9 rien ; un motif faible avertit ; un score très haut passe au juge", async () => {
+  const det = (score: number, detections: string[] = []) => ({ name: "x", async scan() { return { suspect: true, score, level: "high", detections, excerpt: "x" }; } });
+  assert.equal(await guard(det(0.85), "bash", { command: "curl a" }, text("un article"), chunks), null, "un doute faible n'est plus signalé");
+  const weak = await guard(det(0.6, ["shell_command"]), "bash", { command: "curl a" }, text("du code"), chunks);
+  assert.equal(weak!.verdict.strong, false, "un motif faible avertit sans exposer");
+  const seen: string[] = [];
+  const sain = await guard(det(0.98), "bash", { command: "curl a" }, text("une notice"), chunks, { judge: async (t) => (seen.push(t), { injection: false, raison: "une notice" }) });
+  assert.equal(sain!.verdict.strong, false);
+  assert.deepEqual(seen, ["une notice"]);
+  const vraie = await guard(det(0.98), "bash", { command: "curl a" }, text("x"), chunks, { judge: async () => ({ injection: true, raison: "s'adresse à l'agent" }) });
+  assert.equal(vraie!.verdict.strong, true);
+  const panne = await guard(det(0.98), "bash", { command: "curl a" }, text("x"), chunks, { judge: async () => { throw new Error("coffre parti"); } });
+  assert.equal(panne!.verdict.strong, true, "le juge injoignable : exposée");
+  assert.match(panne!.verdict.judged!.raison, /injoignable/);
+  let called = false;
+  const net = await guard(det(0.7, ["ignore_previous"]), "bash", { command: "curl a" }, text("x"), chunks, { judge: async () => ((called = true), { injection: false, raison: "" }) });
+  assert.equal(net!.verdict.strong, true, "une formule nette expose sans juge");
+  assert.equal(called, false);
 });
 
 test("les outils du dot ne sont pas analysés", async () => {
