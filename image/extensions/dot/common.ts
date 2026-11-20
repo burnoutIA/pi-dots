@@ -24,7 +24,10 @@ export const RECHECK_MINUTES = num("DOT_RECHECK_MINUTES", num("DOT_HEARTBEAT_MIN
 //     les propose à la personne, et c'est la conversation qui les crée. Un plan qui ne change rien
 //     n'est réexaminé qu'au prochain changement du projet, jamais sur minuterie.
 //   libre : le run crée ce qu'il juge utile ; un plan inchangé est réexaminé après DOT_RECHECK_MINUTES.
-export const AUTONOMY = process.env.DOT_AUTONOMY === "libre" ? "libre" : "prudent";
+//   aucune : un simple agent. Il ne travaille que quand la personne lui parle : aucun run, ni tâche
+//     planifiée, ni veille, ni revue. Ce qui arrive dans sa boîte lui est montré dans la conversation.
+export const AUTONOMY: "aucune" | "prudent" | "libre" = process.env.DOT_AUTONOMY === "libre" ? "libre" : process.env.DOT_AUTONOMY === "aucune" ? "aucune" : "prudent";
+export const AUTONOMOUS = AUTONOMY !== "aucune";
 export const ASK_FIRST = WORKER && AUTONOMY === "prudent";
 export const askFirst = (what: string) =>
   `Not on your own: ${what} is decided with the person (autonomy: prudent). If it is worth it, propose it in a \`notify\` (what, why, how often); once they agree, it is created in the conversation.`;

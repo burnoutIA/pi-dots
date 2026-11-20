@@ -7,7 +7,7 @@ import { join, relative } from "node:path";
 import { render as renderLive } from "./live.ts";
 import { objectiveBlock, readPlan } from "./plan.ts";
 import { budgetReport } from "./budget.ts";
-import { type ChannelCommand, HOME, LIVE_FILE, logEvents, shared, since } from "./common.ts";
+import { type ChannelCommand, HOME, LIVE_FILE, logEvents, shared, since, AUTONOMOUS } from "./common.ts";
 
 // --- Commandes pour les canaux -------------------------------------------------------------------
 
@@ -141,7 +141,7 @@ export function channelCommands(pi: ExtensionAPI): ChannelCommand[] {
     { name: "suivre", description: "Voir le run en cours, en direct", run: () => text(liveSnapshot()) },
     { name: "pause", description: "Mettre son autonomie en pause", run: () => (shared.setPaused(true), text("Autonomie en pause : je ne travaille plus de moi-même. Je réponds toujours à tes messages.")) },
     { name: "resume", description: "Reprendre son autonomie", run: () => (shared.setPaused(false), text("Autonomie reprise.")) },
-  ];
+  ].filter((c) => AUTONOMOUS || (c.name !== "pause" && c.name !== "resume"));
   // Les commandes de pi du moment : celles des extensions et des skills que le dot s'est écrits.
   const taken = new Set(builtins.map((c) => c.name).concat(["new", "allumer", "eteindre", "start", "secret"]));
   const dynamic: ChannelCommand[] = [];

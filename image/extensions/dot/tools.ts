@@ -12,7 +12,7 @@ import { type Exposure, PROTECTED, applyToMcp, exposureOf, readLoadout, setExpos
 import { type Schedule, nextAfter } from "./schedule.ts";
 import { MEMORY, OPEN, STAGES, STAGE_LABEL, type Stage, type Todo, board, newId, now, objectiveBlock, readPlan, stageOf, todoLine, updatePlan } from "./plan.ts";
 import { MCP_DEFAULTS, MCP_FILE, budgetReport } from "./budget.ts";
-import { ASK_FIRST, SCHEDULES_FILE, WATCHES_FILE, WORKER, type Watch, answer, askFirst, describeSchedule, loadSchedules, loadWatches, readJson, shared, stamp, writeJson } from "./common.ts";
+import { ASK_FIRST, SCHEDULES_FILE, WATCHES_FILE, WORKER, type Watch, answer, askFirst, describeSchedule, loadSchedules, loadWatches, readJson, shared, stamp, writeJson, AUTONOMOUS } from "./common.ts";
 import { projectOf } from "./prompts.ts";
 
 // --- Outils : les mêmes dans la conversation et dans les runs -------------------------------------
@@ -39,6 +39,8 @@ export function registerTools(pi: ExtensionAPI): Map<string, any> {
   const loadout = readLoadout(MEMORY);
   const tools = new Map<string, any>(); // pour refaire un changement accepté par la personne
   const reg = (def: any) => {
+    // Sans autonomie, rien ne lance de tâche planifiée ni ne vérifie de veille : ces outils n'existent pas.
+    if (!AUTONOMOUS && (def.name === "schedule" || def.name === "watch")) return;
     tools.set(def.name, def);
     pi.registerTool(exposureOf(loadout, def.name) === "deferred" && !PROTECTED.has(def.name) ? { ...def, exposure: "deferred" } : def);
   };

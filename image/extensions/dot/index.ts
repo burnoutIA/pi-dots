@@ -38,7 +38,7 @@ import { nextAfter } from "./schedule.ts";
 import { MEMORY, UNTIL_CHANGE, type Plan, newId, nextWork, now, readPlan, updatePlan } from "./plan.ts";
 import { budgetSection, seedUsage } from "./budget.ts";
 import { channelCommands, resourcesFingerprint } from "./channels.ts";
-import { AUTONOMY, EXPOSED_IDLE_MINUTES, HOME, INBOX, INBOX_DONE, type Kind, LATE_SKIP_MS, MAX_RUNS, RECHECK_MINUTES, REVIEW_DAYS, SCHEDULES_FILE, TICK_MS, WATCHES_FILE, WORKER, changeState, cut, later, loadSchedules, loadState, loadWatches, local, shared, shell, stamp, writeJson } from "./common.ts";
+import { AUTONOMOUS, AUTONOMY, EXPOSED_IDLE_MINUTES, HOME, INBOX, INBOX_DONE, type Kind, LATE_SKIP_MS, MAX_RUNS, RECHECK_MINUTES, REVIEW_DAYS, SCHEDULES_FILE, TICK_MS, WATCHES_FILE, WORKER, changeState, cut, later, loadSchedules, loadState, loadWatches, local, shared, shell, stamp, writeJson } from "./common.ts";
 import { eventPrompt, mcpDirectSection, memorySection, planPrompt, todoPrompt } from "./prompts.ts";
 import { checkpoints, runWorker } from "./runs.ts";
 import { registerTools } from "./tools.ts";
@@ -90,7 +90,9 @@ export default function (pi: ExtensionAPI) {
       ...(event.systemPromptOptions.sections ?? {}),
       dot_role: WORKER
         ? "This is a work run: you were started on your own, on one precise job (described in the message). Nobody reads this run live. Do the job, keep the plan up to date with `todo` / `objective`, use `notify` only for what the person must know, and finish with a short report."
-        : "This is your conversation with the person. You start with the global view (your board of projects); each project's notes are loaded only when needed: as soon as the person talks about a project, open its notes with `objective` show before answering. Your work on objectives runs separately (one session per objective); its reports reach this conversation as `[dot:compte-rendu]` messages. To start some work, create an objective or todos: the work runs will take them up.",
+        : AUTONOMOUS
+          ? "This is your conversation with the person. You start with the global view (your board of projects); each project's notes are loaded only when needed: as soon as the person talks about a project, open its notes with `objective` show before answering. Your work on objectives runs separately (one session per objective); its reports reach this conversation as `[dot:compte-rendu]` messages. To start some work, create an objective or todos: the work runs will take them up."
+          : "This is your conversation with the person. You have NO autonomy (DOT_AUTONOMY=aucune): you only work while the person talks to you, here. Nothing wakes you up on your own: no work runs, no scheduled tasks, no watches, no periodic review. Whatever your instructions say about runs, `[dot:todo]`, `[dot:plan]`, `[dot:tâche]`, `[dot:veille]`, `[dot:revue]`, `schedule` or `watch` does not apply to you. Do the work now, in this conversation. Your board of projects (`objective`, `todo`) is only a shared memory of what is going on and what is left: nothing executes it; you take it up together with the person. Each project's notes are loaded only when needed: as soon as the person talks about a project, open them with `objective` show. Files dropped in your inbox are shown here as `[dot:boîte]` messages. If something should be done later or regularly, tell the person: you cannot do it on your own.",
       dot_memory: `Your persistent state, as it was when this session started (read /dot/memory again for the current version):\n\n${atStart}`,
       dot_budget: (budgetNote ||= budgetSection(pi, lastCtx)),
       ...(brokenSkills.length
@@ -181,6 +183,15 @@ export default function (pi: ExtensionAPI) {
       mkdirSync(INBOX_DONE, { recursive: true });
       renameSync(file, join(INBOX_DONE, `${new Date().toISOString().replace(/[:.]/g, "-")}-${name}`));
       const who = name.startsWith("coffre-") ? "Le coffre t'a laissé" : "La personne a déposé";
+      // Sans autonomie, pas de run : le dot le trouve dans la conversation, au prochain échange.
+      if (!AUTONOMOUS) {
+        const content = `[dot:boîte] ${stamp()}\n${who} « ${name} » dans la boîte :\n${cut(text)}`;
+        try {
+          pi.sendMessage({ customType: "dot-boite", content, display: true }, ctx?.isIdle?.() ? {} : { deliverAs: "nextTurn" });
+        } catch {}
+        log("inbox.shown", { file: name });
+        continue;
+      }
       enqueue("boîte", `[dot:boîte] ${stamp()}\n${who} « ${name} » dans la boîte :\n${cut(text)}`, { file: name }, `inbox:${name}`);
     }
   }
@@ -394,17 +405,21 @@ export default function (pi: ExtensionAPI) {
   function tick() {
     const at = new Date();
     changeState((s) => (s.lastAlive = at.toISOString()));
-    dueSchedules(at);
-    dueWatches(at);
+    // Sans autonomie (DOT_AUTONOMY=aucune), le battement ne lance rien : ni tâche, ni veille, ni revue, ni run.
+    if (AUTONOMOUS) {
+      dueSchedules(at);
+      dueWatches(at);
+    }
     inbox();
     void applyAccepted(tools, ctx);
     if (ctx?.isIdle?.() === true && idleExposed(EXPOSED_IDLE_MINUTES)) {
       shared.send(`J'avais lu un contenu qui ressemble à une injection : sans échange depuis ${EXPOSED_IDLE_MINUTES} min, je repars d'une conversation neuve, pour que mon travail en autonomie puisse de nouveau retenir et planifier. Je garde ma mémoire, mes objectifs et mes notes ; le fil de notre échange est fermé.`);
       void pi.sendUserMessage("/dot-new", { expandPromptTemplates: true });
     }
+    watchResources();
+    if (!AUTONOMOUS) return;
     dueReview(at);
     dueProjectsMigration();
-    watchResources();
 
     const state = loadState();
     if (shared.running || state.paused) return;
@@ -453,20 +468,22 @@ export default function (pi: ExtensionAPI) {
     description: "État du dot : objectifs, run en cours, tâches, veilles",
     handler: async (_args, context: any) => context.ui.notify(shared.status(), "info"),
   });
-  pi.registerCommand("dot-pause", {
-    description: "Mettre l'autonomie en pause (plus aucun run de travail)",
-    handler: async (_args, context: any) => {
-      shared.setPaused(true);
-      context.ui.notify("Autonomie en pause.", "info");
-    },
-  });
-  pi.registerCommand("dot-resume", {
-    description: "Reprendre l'autonomie",
-    handler: async (_args, context: any) => {
-      shared.setPaused(false);
-      context.ui.notify("Autonomie reprise.", "info");
-    },
-  });
+  if (AUTONOMOUS) {
+    pi.registerCommand("dot-pause", {
+      description: "Mettre l'autonomie en pause (plus aucun run de travail)",
+      handler: async (_args, context: any) => {
+        shared.setPaused(true);
+        context.ui.notify("Autonomie en pause.", "info");
+      },
+    });
+    pi.registerCommand("dot-resume", {
+      description: "Reprendre l'autonomie",
+      handler: async (_args, context: any) => {
+        shared.setPaused(false);
+        context.ui.notify("Autonomie reprise.", "info");
+      },
+    });
+  }
 
   // Rechargement à chaud : quand le dot a créé ou modifié un skill ou une extension, pi les recharge
   // (dès qu'il est inactif). Les nouvelles commandes apparaissent alors sur les canaux.

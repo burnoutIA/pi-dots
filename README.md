@@ -156,7 +156,7 @@ Valeurs par défaut entre parenthèses :
 | `DOT_INJECTION_EXPOSE_SCORE` | le score à partir duquel un contenu suspect, sans formule d'injection nette, est relu par le juge (le modèle de la session, déjà chargé, sans outils), qui dit s'il expose la session (0.97) |
 | `DOT_INJECTION_JUDGE` | `off` : pas de juge, ce score expose seul |
 | `DOT_EXPOSED_IDLE_MINUTES` | une conversation qui a lu un contenu suspect repart d'une conversation neuve après ce temps sans échange (30) |
-| `DOT_AUTONOMY` | `prudent` (par défaut) : seul, un run ne crée ni objectif, ni tâche planifiée, ni veille, il te les propose ; un plan inchangé attend un changement du projet. `libre` : il crée ce qu'il juge utile, et un plan inchangé est réexaminé après `DOT_RECHECK_MINUTES` |
+| `DOT_AUTONOMY` | `aucune` : un simple agent, qui ne travaille que quand tu lui parles. Rien ne le réveille : ni run de travail, ni tâche planifiée, ni veille, ni revue régulière (il n'a pas les outils `schedule` et `watch`) ; son tableau de projets reste une mémoire partagée, et ce qui arrive dans sa boîte lui est montré dans la conversation. `prudent` (par défaut) : seul, un run ne crée ni objectif, ni tâche planifiée, ni veille, il te les propose ; un plan inchangé attend un changement du projet. `libre` : il crée ce qu'il juge utile, et un plan inchangé est réexaminé après `DOT_RECHECK_MINUTES` |
 | `DOT_MODEL_SLOTS` | appels au modèle en même temps, par le coffre (1 ; 0 : pas de file) |
 | `DOT_RUN_TOKENS`, `DOT_CHECKPOINT_TURNS`, `DOT_FAIL_STREAK` | plafond de jetons d'un run (3 000 000), point d'étape tous les N tours (12) ou après N échecs d'outil d'affilée (4) |
 | `DOT_MAX_RUNS` | runs sur un même todo avant de demander de l'aide (3) |
