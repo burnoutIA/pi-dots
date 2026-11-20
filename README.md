@@ -169,6 +169,8 @@ Valeurs par défaut entre parenthèses :
 | `DOT_LOG_DAYS` | durée de conservation du journal (30) |
 | `DOT_INJECTION_DETECTOR` | le détecteur d'injection appliqué à ce que le dot lit du dehors (`defender` ; `none` : la protection contre les injections est coupée) |
 | `TZ` | fuseau horaire des tâches planifiées |
+| `DOT_IMAGE_MODEL` | le modèle d'images : le dot reçoit l'outil `generate_image` (sans ce réglage, il ne l'a pas). Le serveur du fournisseur doit servir `POST /images/generations` au format d'OpenAI (Harn le fait, et charge le modèle d'images seulement pour la demande). L'image est rangée dans `workspace/images/` et t'est envoyée sur Telegram |
+| `DOT_IMAGE_PROVIDER` | le fournisseur (nœud `model`) qui sert les images ; par défaut `DOT_PROVIDER` |
 
 ## Interface : terminal ou RPC
 

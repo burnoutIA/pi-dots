@@ -20,7 +20,7 @@ import { log } from "./log.ts";
 // dehors (voir trusted.ts, et le gardien du coffre, qui retire ce qu'une session exposée écrit dans
 // /dot/apps/).
 export const fromImage = (path: unknown) => typeof path === "string" && trustedPath(path);
-const OWN_TOOLS = new Set(["budget", "doctor", "forget", "notify", "objective", "remember", "schedule", "secret", "todo", "watch", "write", "edit"]);
+const OWN_TOOLS = new Set(["budget", "doctor", "forget", "notify", "objective", "remember", "schedule", "secret", "todo", "watch", "write", "edit", "generate_image"]);
 const MAX_CHARS = 400_000; // au-delà, la fin n'est pas analysée (et c'est noté)
 const DETECTORS = process.env.DOT_DETECTORS ?? "/opt/dot/detectors/index.mjs";
 const VAULT = (process.env.DOT_VAULT ?? "http://dot-vault:8080").replace(/\/$/, "");

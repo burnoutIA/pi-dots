@@ -158,6 +158,7 @@ env:
   DOT_AUTONOMY: prudent       # aucune : un simple agent, il ne travaille que quand tu lui parles ; prudent : seul, il propose objectifs, tâches et veilles ; libre : il les crée
   DOT_RUN_MINUTES: 30
   DOT_MAX_RUNS: 3
+  # DOT_IMAGE_MODEL: mon-modele-images   # générer des images (outil generate_image) ; chargé seulement à la demande
   DOT_MEMORY: 8g
   DOT_CPUS: 4
   DOT_PIDS: 2048

@@ -119,6 +119,7 @@ export function shell(command: string): Promise<string> {
 
 export interface Shared {
   senders?: Record<string, (text: string) => void>; // canaux vers la personne : telegram, local…
+  sendFile?: (file: string, caption?: string) => Promise<void>; // un fichier à la personne (Telegram)
   send: (text: string) => string[]; // envoie sur tous les canaux, renvoie leurs noms
   setPaused: (paused: boolean) => void;
   status: () => string;

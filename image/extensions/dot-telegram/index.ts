@@ -92,6 +92,7 @@ const dot = ((globalThis as any).__dot ??= {}) as {
   senders?: Record<string, (text: string) => void>;
   channelCommands?: () => { name: string; description: string; run?: (args: string) => Promise<{ text: string; files?: string[] }>; pi?: string }[];
   reply?: (text: string) => void;
+  sendFile?: (file: string, caption?: string) => Promise<void>;
 };
 
 function assistantText(m: any): string {
@@ -159,6 +160,8 @@ export default function (pi: ExtensionAPI) {
     sendQueue = sent.catch(() => {});
     return sent;
   }
+
+  dot.sendFile = (file: string, caption = "") => deliver(file, caption);
 
   pi.on("before_agent_start", (event: any) => {
     event.systemPromptOptions.sections = {
