@@ -450,7 +450,7 @@ DESKTOP
   migrer)
     out="$(migrate_file "$DOTFILE")" || exit 1
     echo "${out:-$(basename "$DOTFILE") est déjà au format actuel.}"
-    running "$VAULT" && [ -n "$out" ] && echo "Le coffre relit le fichier de lui-même ; le dot prend les changements de env au prochain ./dot @$NAME restart."
+    if running "$VAULT" && [ -n "$out" ]; then echo "Le coffre relit le fichier de lui-même ; le dot prend les changements de env au prochain ./dot @$NAME restart."; fi
     ;;
   doctor)
     echo "Machine hôte (dot « $NAME », $DIR) :"
