@@ -471,6 +471,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("session_start", (_event, context: any) => {
     ctx = context;
+    changeState((s) => (s.lastAlive = new Date().toISOString())); // prêt : le veilleur l'attend pour dire « allumé »
     mkdirSync(INBOX, { recursive: true });
     pruneLogs();
     // Un run coupé par un arrêt : son todo est resté « en cours » et sera repris au premier battement.

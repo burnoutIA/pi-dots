@@ -136,6 +136,19 @@ class Watch(threading.Thread):
                 pass
             done.wait(4)
 
+    def ready_since(self, since: float, limit: float = 60) -> bool:
+        """Le dot est-il prêt (un signe de vie écrit après `since`) ? On attend au plus `limit` secondes."""
+        end = time.time() + limit
+        while time.time() < end and not self.stopping.is_set():
+            try:
+                alive = json.loads(self.state_file.read_text()).get("lastAlive")
+                if alive and datetime.fromisoformat(alive.replace("Z", "+00:00")).timestamp() >= since:
+                    return True
+            except Exception:
+                pass
+            self.stopping.wait(1)
+        return False
+
     def start_dot(self, message_id: int) -> bool:
         self.react(message_id, "👀")
         others = self.others()
@@ -143,8 +156,11 @@ class Watch(threading.Thread):
         self.say(f"J'allume {self.name_}…{shared}")
         done = threading.Event()
         threading.Thread(target=self.typing_while, args=(done,), daemon=True).start()
+        began = time.time()
         try:
             error = self.dot("start")
+            # Les conteneurs sont lancés ; le dot est prêt à répondre quand sa conversation a démarré.
+            ready = not error and self.ready_since(began)
         finally:
             done.set()
         if error:
@@ -152,10 +168,10 @@ class Watch(threading.Thread):
             self.react(message_id, "👎")
             self.say(f"Je n'arrive pas à allumer {self.name_} :\n{error[:800]}")
             return False
-        self.log("watcher.start_dot")
+        self.log("watcher.start_dot", seconds=round(time.time() - began, 1), ready=ready)
         self.was_running = True
         self.react(message_id, "👍")
-        self.say(f"✅ {self.name_} est allumé. Je t'écoute.")
+        self.say(f"✅ {self.name_} est allumé. Je t'écoute." if ready else f"✅ {self.name_} est lancé ; il met plus de temps que d'habitude à être prêt.")
         return True
 
     def bot_in_use(self) -> list:
@@ -249,6 +265,7 @@ class Watch(threading.Thread):
                     self.say(f"J'ai reçu ton /allumer d'il y a {round(age / 60)} min, sans pouvoir le traiter à temps : {self.name_} reste éteint. Renvoie /allumer si tu le veux toujours.")
                     continue
                 if text.startswith("/allumer") or text.startswith("/start"):
+                    self.log("watcher.allumer", age=round(age, 1))  # l'âge du message à sa lecture
                     # On confirme la lecture avant d'allumer : sinon le dot relirait « /allumer ».
                     try:
                         self.telegram("getUpdates", {"offset": offset, "timeout": 0})
