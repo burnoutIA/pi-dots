@@ -28,7 +28,7 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { log, pruneLogs } from "./log.ts";
 import { PROJECTS_DIR, skillProblems } from "./memory.ts";
@@ -367,7 +367,9 @@ export default function (pi: ExtensionAPI) {
         report(label, `Abandonné après ${event.tries} essais sans réussite (coupés ou en échec).`);
         return;
       }
-      const prep = await prepareRun("dot-evenements", [`event:${event.id}`, ...(event.source ? [event.source] : [])]);
+      // Une session neuve par événement : ils n'ont rien à voir entre eux, et un historique de briefs
+      // identiques enfermait le modèle dans une routine. Ce qui doit durer est dans sa mémoire.
+      const prep = await prepareRun(`dot-evenement-${event.id}`, [`event:${event.id}`, ...(event.source ? [event.source] : [])]);
       const result = await runWorker(eventPrompt(event), { label, kind: `event:${event.kind}`, session: prep.session, exposed: prep.exposed });
       if (result.unavailable) {
         changeState((s) => delete s.running);
@@ -448,6 +450,22 @@ export default function (pi: ExtensionAPI) {
     report(label, result.text);
   }
 
+  // Les sessions des événements (une par événement) : effacées après EVENT_SESSION_DAYS jours.
+  const EVENT_SESSION_DAYS = 14;
+  function pruneEventSessions() {
+    const root = join(process.env.PI_CODING_AGENT_DIR ?? join(HOME, "agent"), "sessions");
+    const limit = Date.now() - EVENT_SESSION_DAYS * 86_400_000;
+    try {
+      for (const dir of readdirSync(root)) {
+        for (const f of readdirSync(join(root, dir))) {
+          if (!/_dot-evenement-[0-9a-f]+(-\d+)?\.jsonl$/.test(f)) continue;
+          const file = join(root, dir, f);
+          if (statSync(file).mtimeMs < limit) rmSync(file, { force: true });
+        }
+      }
+    } catch {}
+  }
+
   // Une fois : un dot d'avant les notes par projet répartit sa mémoire globale.
   function dueProjectsMigration() {
     const state = loadState();
@@ -503,6 +521,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("session_start", (_event, context: any) => {
     ctx = context;
+    pruneEventSessions();
     changeState((s) => (s.lastAlive = new Date().toISOString())); // prêt : le veilleur l'attend pour dire « allumé »
     mkdirSync(INBOX, { recursive: true });
     pruneLogs();

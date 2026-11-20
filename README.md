@@ -297,7 +297,7 @@ Toutes les 15 s, un battement lit le plan **sans passer par le modèle**. Il ne 
 | Un objectif actif sans aucun todo ouvert | run de plan : le dot constate que l'objectif est atteint, ou planifie la suite |
 | Objectif atteint, todos en attente de toi, rien de prévu | rien : le modèle n'est pas sollicité |
 
-- **Sessions** : chaque run est un pi lancé à part, dans la session de son objectif. Ta conversation avec le dot reste séparée et ne reçoit qu'un court compte-rendu par run.
+- **Sessions** : chaque run est un pi lancé à part, dans la session de son objectif ; un événement (tâche, veille, boîte, revue) a une session neuve, effacée après 14 jours : il ne s'enferme pas dans la routine des runs précédents, ce qui doit durer est dans la mémoire du dot. Ta conversation avec le dot reste séparée et ne reçoit qu'un court compte-rendu par run.
 - **File** : un seul run à la fois, et seulement quand la conversation est inactive. Tes messages passent d'abord.
 - **Accès au modèle** : le coffre voit passer tous les appels au modèle et les fait passer un par un (`DOT_MODEL_SLOTS`), la conversation avant les runs. Juste après un appel de la conversation, un run attend quelques secondes : il ne s'intercale pas au milieu de ton tour. Un serveur local ne sert bien qu'un contexte à la fois ; deux appels en parallèle se disputent son cache et ralentissent tout. pi étiquette ses appels (en-tête `x-dot-role`, retiré par le coffre) ; la file vaut pour un dot, et c'est au serveur de modèles de départager plusieurs dots.
 - **Reprise** : un todo coupé par un arrêt est repris au démarrage ; une tâche planifiée échue pendant un arrêt est lancée au démarrage.
