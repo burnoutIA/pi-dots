@@ -13,7 +13,7 @@
 // Sans identifiant, l'extension ne fait rien.
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { Type } from "typebox";
 import { log } from "../dot/log.ts";
@@ -36,6 +36,8 @@ const FILES = join(HOME, "workspace", "files");
 const LOCK = join(process.env.PI_CODING_AGENT_DIR ?? HOME, "telegram.lock");
 const NEW_COMMAND = "telegram-new";
 const TYPING_EVERY_MS = 4000;
+const LATE_SECONDS = 120; // message livré par Telegram avec plus de retard : noté
+const STALE_COMMAND_SECONDS = 600; // un /eteindre plus vieux n'éteint pas (comme /allumer chez le veilleur)
 const TYPING_MAX_MS = 20 * 60_000;
 const MAX_SEND_BYTES = 50 * 1024 * 1024;
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
@@ -306,21 +308,40 @@ export default function (pi: ExtensionAPI) {
     await tg("setMyCommands", { commands }, signal).then(() => (menuPrint = print)).catch(() => {});
   }
 
-  async function runCommand(chat: number, name: string, args: string) {
+  // /eteindre attend la fin du lot de messages : un /allumer envoyé juste après l'annule (Telegram
+  // livre parfois d'un coup des messages retardés).
+  let stopAsked = false;
+  const powerFile = () => join(HOME, "channel", "power.json");
+  function askStop() {
+    if (!stopAsked) return;
+    stopAsked = false;
+    mkdirSync(join(HOME, "channel"), { recursive: true });
+    writeFileSync(powerFile(), JSON.stringify({ action: "stop", t: new Date().toISOString() }));
+  }
+
+  async function runCommand(chat: number, name: string, args: string, age = 0) {
     if (name === "start") return sendText(chat, "Bonjour. Écris-moi. /aide pour toutes les commandes.");
     if (name === "new") return pi.sendUserMessage(`/${NEW_COMMAND}`, { expandPromptTemplates: true });
     if (name === "eteindre") {
+      // Comme /allumer chez le veilleur : un ordre vieux de plus de 10 minutes n'est pas suivi.
+      if (age > STALE_COMMAND_SECONDS) return sendText(chat, `Ton /eteindre m'est parvenu avec ${Math.round(age / 60)} min de retard (Telegram) : je reste allumé. Renvoie /eteindre si tu veux toujours m'éteindre.`);
       // Le dot ne s'arrête pas lui-même (coffre compris) : il le demande au veilleur, sur la machine.
       let alive = false;
       try {
         alive = Date.now() - new Date(JSON.parse(readFileSync(join(HOME, "channel", "veilleur.json"), "utf8")).t).getTime() < 60_000;
       } catch {}
       if (!alive) return sendText(chat, "Je ne peux pas m'éteindre d'ici : le veilleur ne tourne pas sur ta machine (./dot veilleur install).");
-      mkdirSync(join(HOME, "channel"), { recursive: true });
-      writeFileSync(join(HOME, "channel", "power.json"), JSON.stringify({ action: "stop", t: new Date().toISOString() }));
+      stopAsked = true;
       return sendText(chat, "Je m'éteins dans quelques secondes. /allumer pour me relancer.");
     }
-    if (name === "allumer") return sendText(chat, "Je suis allumé, je t'écoute.");
+    if (name === "allumer") {
+      const pending = stopAsked || existsSync(powerFile());
+      stopAsked = false;
+      try {
+        unlinkSync(powerFile());
+      } catch {}
+      return sendText(chat, pending ? "J'annule l'extinction : je reste allumé." : "Je suis allumé, je t'écoute.");
+    }
     if (name === "suivre") return void follow(chat);
     const command = dot.channelCommands?.().find((c) => c.name === name);
     if (!command) return sendText(chat, `Commande inconnue : /${name}. /aide pour la liste.`);
@@ -385,19 +406,29 @@ export default function (pi: ExtensionAPI) {
 
   // --- Entrée : la file du bot, lue en continu ---
   let lastConflict = 0;
+  let failingSince = 0;
+  let failures = 0;
+  let lastFailureLog = 0;
   async function poll(signal: AbortSignal) {
     while (!signal.aborted) {
       try {
         await refreshMenu(signal);
         const updates: any[] = await tg("getUpdates", { offset: shared.offset, timeout: 50, allowed_updates: ["message"] }, signal);
+        if (failingSince) {
+          log("telegram.back", { seconds: Math.round((Date.now() - failingSince) / 1000), errors: failures });
+          failingSince = 0;
+          failures = 0;
+        }
         for (const update of updates) {
           shared.offset = update.update_id + 1;
           const msg = update.message;
           if (!allowed(msg)) continue;
           shared.chat = msg.chat.id;
+          const age = msg.date ? Math.max(0, Date.now() / 1000 - msg.date) : 0;
+          if (age > LATE_SECONDS) log("telegram.late", { seconds: Math.round(age) });
           const slash = /^\/([\w-]+)(?:@\w+)?(?:\s+([\s\S]*))?$/.exec(String(msg.text ?? "").trim());
           if (slash && !attachmentOf(msg)) {
-            await runCommand(msg.chat.id, slash[1].toLowerCase(), (slash[2] ?? "").trim());
+            await runCommand(msg.chat.id, slash[1].toLowerCase(), (slash[2] ?? "").trim(), age);
           } else {
             startTyping();
             const content = await contentOf(msg, signal);
@@ -406,7 +437,18 @@ export default function (pi: ExtensionAPI) {
             pi.sendUserMessage(content, { expandPromptTemplates: true, deliverAs: "followUp" });
           }
         }
+        askStop();
       } catch (error: any) {
+        askStop(); // le lot est lu (offset avancé) : un /eteindre déjà accepté reste valable
+        // Telegram injoignable ou qui coupe : noté au début, puis toutes les 10 minutes, et au retour.
+        if (!signal.aborted) {
+          failures++;
+          if (!failingSince) failingSince = Date.now();
+          if (Date.now() - lastFailureLog > 10 * 60_000) {
+            lastFailureLog = Date.now();
+            log("telegram.error", { error: String(error?.message ?? error).slice(0, 200), since: new Date(failingSince).toISOString() });
+          }
+        }
         // 409 Conflict : un autre programme lit le même bot (un autre agent avec le même jeton).
         // Les messages de la personne partent alors chez l'un ou chez l'autre.
         if (/conflict/i.test(String(error?.message)) && Date.now() - lastConflict > 10 * 60_000) {
