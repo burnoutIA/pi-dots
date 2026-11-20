@@ -24,6 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CLI = os.environ.get("DOT_CLI") or str(ROOT / "dot")
 ENGINE = os.environ.get("DOT_ENGINE_BIN", "podman")
+STALE_SECONDS = 600  # un /allumer plus vieux n'allume pas le dot
 KNOWN = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "dots" / "known"
 
 
@@ -89,8 +90,13 @@ class Watch(threading.Thread):
         out = subprocess.run([ENGINE, "inspect", "-f", "{{.State.Running}}", self.container], capture_output=True, text=True)
         return out.stdout.strip() == "true"
 
-    def dot(self, action: str):
-        subprocess.run([CLI, str(self.dir), action], capture_output=True)
+    def dot(self, action: str) -> str:
+        """L'action ; en cas d'échec, ses dernières lignes d'erreur (vide si elle a réussi)."""
+        out = subprocess.run([CLI, str(self.dir), action], capture_output=True, text=True)
+        if out.returncode == 0:
+            return ""
+        lines = [l for l in (out.stderr or out.stdout).splitlines() if l.strip() and not l.lstrip().startswith("at ")]
+        return "\n".join(lines[-4:]) or f"code de sortie {out.returncode}"
 
     def run(self):
         self.log("watcher.start")
@@ -135,11 +141,20 @@ class Watch(threading.Thread):
                 if (msg.get("from") or {}).get("id") != self.owner or msg.get("chat", {}).get("type") != "private":
                     continue
                 text = (msg.get("text") or "").strip()
+                age = time.time() - msg.get("date", time.time())
+                if (text.startswith("/allumer") or text.startswith("/start")) and age > STALE_SECONDS:
+                    # Telegram garde un message 24 h : un vieux /allumer (le veilleur était arrêté) n'allume rien.
+                    self.say(f"J'ai reçu ton /allumer d'il y a {round(age / 60)} min, sans pouvoir le traiter à temps : {self.name_} reste éteint. Renvoie /allumer si tu le veux toujours.")
+                    continue
                 if text.startswith("/allumer") or text.startswith("/start"):
                     # On confirme la lecture avant d'allumer : sinon le dot relirait « /allumer ».
                     self.telegram("getUpdates", {"offset": offset, "timeout": 0})
                     self.say(f"J'allume {self.name_}…")
-                    self.dot("start")
+                    error = self.dot("start")
+                    if error:
+                        self.log("watcher.start_failed", error=error[:500])
+                        self.say(f"Je n'arrive pas à allumer {self.name_} :\n{error[:800]}")
+                        continue
                     self.log("watcher.start_dot")
                     self.say(f"{self.name_} est allumé. Je t'écoute.")
                     break
