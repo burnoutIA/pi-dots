@@ -115,15 +115,13 @@ class Watch(threading.Thread):
             pass
 
     def running(self) -> bool:
-        # Le dot écrit un signe de vie toutes les 15 s : le lire ne coûte rien. Le moteur, en cas de doute.
-        try:
-            alive = json.loads(self.state_file.read_text()).get("lastAlive")
-            if alive and time.time() - datetime.fromisoformat(alive.replace("Z", "+00:00")).timestamp() < 60:
-                return True
-        except Exception:
-            pass
-        out = subprocess.run([ENGINE, "inspect", "-f", "{{.State.Running}}", self.container], capture_output=True, text=True)
-        return out.stdout.strip() == "true"
+        return is_running(self.dir, self.name_)
+
+    def bot_in_use(self) -> list:
+        """Les autres dots de ce bot qui tournent : ils le lisent, le veilleur ne doit pas l'écouter."""
+        with LOCK:
+            sharers = [(d, n) for d, n in SHARERS.get(self.token, {}).items() if d != self.dir]
+        return [n for d, n in sharers if is_running(d, n)]
 
     def dot(self, action: str) -> str:
         """L'action ; en cas d'échec, ses dernières lignes d'erreur (vide si elle a réussi)."""
@@ -165,8 +163,9 @@ class Watch(threading.Thread):
                 self.stopping.wait(10)
                 continue
 
-            # Un autre dot éteint, sur le même bot, l'écoute déjà.
-            if not self.claim():
+            # Un autre dot de ce bot tourne (il le lit), ou un autre dot éteint l'écoute déjà.
+            if self.bot_in_use() or not self.claim():
+                self.release()
                 if not self.shared_logged:
                     self.log("watcher.shared_bot", others=self.others())
                     self.shared_logged = True
@@ -206,6 +205,19 @@ class Watch(threading.Thread):
                     break
                 self.say(f"{self.name_} est éteint, ton message ne lui a pas été transmis. /allumer pour le relancer.")
         self.forget_token()
+
+
+def is_running(directory: Path, name: str) -> bool:
+    # Le dot écrit un signe de vie toutes les 15 s : le lire ne coûte rien. Le moteur, en cas de doute.
+    try:
+        alive = json.loads((directory / "state" / "memory" / "state.json").read_text()).get("lastAlive")
+        if alive and time.time() - datetime.fromisoformat(alive.replace("Z", "+00:00")).timestamp() < 60:
+            return True
+    except Exception:
+        pass
+    container = f"dot-{name}-{hashlib.sha1(str(directory).encode()).hexdigest()[:6]}"
+    out = subprocess.run([ENGINE, "inspect", "-f", "{{.State.Running}}", container], capture_output=True, text=True)
+    return out.stdout.strip() == "true"
 
 
 def known_dots() -> dict:
