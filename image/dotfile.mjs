@@ -18,11 +18,12 @@
 //   node dotfile.mjs secret <fichier.dot> NOM           → la valeur d'un secret (pour le veilleur)
 //   node dotfile.mjs new <fichier.dot> <nom> [description]
 //   node dotfile.mjs blank <source.dot> <cible.dot> <nom>   → copie vierge : autre nom, sans Telegram
+//   node dotfile.mjs migrate <fichier.dot>             → au format actuel (voir migrate)
 //   node dotfile.mjs convert <.env> <models.json> <vault.json> <cible.dot> <nom>   → ancien format
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 const require = createRequire(process.env.DOT_NODE_MODULES ?? "/usr/local/lib/node_modules/");
 const YAML = require("yaml");
@@ -184,6 +185,65 @@ vault:
   allow: []
 `;
 
+// --- La migration : un .dot d'un ancien format, réécrit au format actuel ----------------------------
+//
+// Le code accepte les anciennes formes, mais rien ne les mettait à jour, et une copie les propageait.
+// La migration ne change que ce qui a une forme actuelle équivalente, garde les commentaires, l'en-tête
+// et les secrets, et ne réécrit le fichier que s'il y a quelque chose à changer (sauvegarde à côté,
+// une fois : .<nom>.dot.avant-migration).
+//   - model.providers.*.baseUrl par le relais (http://dot-vault:8080/http/serveur/…) : le vrai serveur ;
+//   - vault.secrets.* : hosts et readOnly ne servent plus (le relais est retiré ; une app sort vers
+//     les serveurs de son manifeste) ;
+//   - env sans DOT_AUTONOMY : le réglage est ajouté en commentaire, pour qu'il se voie.
+const AUTONOMY_HINT = "  # DOT_AUTONOMY: prudent     # aucune : un simple agent, il ne travaille que quand tu lui parles ; prudent : seul, il propose objectifs, tâches et veilles ; libre : il les crée";
+
+export function migrateText(text) {
+  const docs = YAML.parseAllDocuments(text);
+  if (docs.length !== 2 || docs.some((d) => d.errors.length)) parse(text); // l'erreur, dite par parse
+  const body = docs[1];
+  const changes = [];
+  const providers = body.getIn(["model", "providers"]);
+  for (const item of YAML.isMap(providers) ? providers.items : []) {
+    const name = String(item.key?.value ?? item.key);
+    const base = item.value?.get?.("baseUrl");
+    const old = OLD_RELAY.exec(String(base ?? ""));
+    if (!old) continue;
+    item.value.set("baseUrl", `${old[1].toLowerCase()}://${old[2]}`);
+    changes.push(`model.providers.${name}.baseUrl : le serveur directement (${old[1].toLowerCase()}://${old[2]}), sans le relais`);
+  }
+  const secrets = body.getIn(["vault", "secrets"]);
+  for (const item of YAML.isMap(secrets) ? secrets.items : []) {
+    const name = String(item.key?.value ?? item.key);
+    const gone = ["hosts", "readOnly"].filter((k) => YAML.isMap(item.value) && item.value.has(k));
+    for (const k of gone) item.value.delete(k);
+    if (gone.length) changes.push(`vault.secrets.${name} : ${gone.join(" et ")} retiré${gone.length > 1 ? "s" : ""} (plus utilisé${gone.length > 1 ? "s" : ""})`);
+  }
+  const head = /^---\n[\s\S]*?\n---\n/.exec(text)?.[0] ?? "---\n---\n";
+  let out = changes.length ? head + body.toString({ lineWidth: 0 }).replace(/^---\n/, "") : text;
+  if (YAML.isMap(body.get("env", true)) && !body.hasIn(["env", "DOT_AUTONOMY"]) && !/^\s*#\s*DOT_AUTONOMY:/m.test(out)) {
+    out = out.replace(/^env:[^\n]*\n/m, (line) => `${line}${AUTONOMY_HINT}\n`);
+    changes.push("env : DOT_AUTONOMY ajouté en commentaire (prudent par défaut)");
+  }
+  parse(out); // jamais un fichier illisible
+  return { text: out, changes };
+}
+
+export function migrate(file, { backup: keep = true } = {}) {
+  const text = readFileSync(file, "utf8");
+  const { text: out, changes } = migrateText(text);
+  if (!changes.length) return changes;
+  if (keep) saveBackup(file, text);
+  writeFileSync(file, out); // en place : le fichier garde son propriétaire et ses droits
+  return changes;
+}
+
+function saveBackup(file, text) {
+  const backup = join(dirname(file), `.${basename(file)}.avant-migration`);
+  try {
+    writeFileSync(backup, text, { mode: 0o600, flag: "wx" });
+  } catch {} // une sauvegarde existe déjà : la première est gardée
+}
+
 function blank(src, dst, name) {
   const text = readFileSync(src, "utf8");
   const docs = YAML.parseAllDocuments(text);
@@ -222,9 +282,15 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     else if (command === "new") {
       if (!NAME.test(args[1] ?? "")) throw new Error("nom invalide (minuscules, chiffres et tirets)");
       writeFileSync(args[0], TEMPLATE(args[1], args.slice(2).join(" ")), { mode: 0o600, flag: "wx" });
-    } else if (command === "blank") blank(args[0], args[1], args[2]);
+    } else if (command === "blank") {
+      blank(args[0], args[1], args[2]);
+      migrate(args[1], { backup: false }); // une copie sort au format actuel
+    } else if (command === "migrate") {
+      const changes = migrate(args[0]);
+      for (const c of changes) console.log(`  - ${c}`);
+    }
     else if (command === "convert") convert(args[0], args[1], args[2], args[3], args[4]);
-    else throw new Error("commandes : extract, secret, new, blank, convert");
+    else throw new Error("commandes : extract, secret, new, blank, migrate, convert");
   } catch (error) {
     console.error(error.message);
     process.exit(1);

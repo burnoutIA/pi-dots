@@ -135,3 +135,55 @@ prompt: |
   assert.throws(() => lib.parse(collé), /en a 3 : une ligne « --- » de trop.*prompt: \|/);
   assert.throws(() => lib.parse(sample.replace("description: Mon assistant de travail.", "description: Sophie\nTa personnalité\nChaleureuse")), /prompt: \|/);
 });
+
+test("migrate : l'ancien format au format actuel, commentaires et secrets gardés ; une seconde fois, rien", () => {
+  const old = `---
+name: ancien
+description: Un vieux dot.
+---
+# mes réglages
+env:
+  DOT_MODEL: m   # mon modèle
+model:
+  providers:
+    local: { baseUrl: "http://dot-vault:8080/http/host.docker.internal:4748/v1", apiKey: "{{MODEL_KEY}}" }
+    cloud: { baseUrl: "https://api.example.com/v1", apiKey: "{{CLOUD_KEY}}" }
+vault:
+  secrets:
+    MODEL_KEY: { value: sk-abc, hosts: [ host.docker.internal:4748 ] } # la clé locale
+    MAIL: { app: mail, value: "p:w", hosts: [ imap.example.com:993 ], readOnly: true }
+  allow: [ example.org ]
+`;
+  const f = join(dir, "ancien.dot");
+  writeFileSync(f, old);
+  const out = cli("migrate", f);
+  assert.match(out, /local\.baseUrl : le serveur directement \(http:\/\/host\.docker\.internal:4748\/v1\)/);
+  assert.match(out, /MAIL : hosts et readOnly retirés/);
+  assert.match(out, /DOT_AUTONOMY ajouté en commentaire/);
+  const text = readFileSync(f, "utf8");
+  assert.match(text, /# mes réglages/);
+  assert.match(text, /DOT_MODEL: m +# mon modèle/);
+  assert.match(text, /# la clé locale/);
+  assert.match(text, /^\s+# DOT_AUTONOMY: prudent/m);
+  assert.doesNotMatch(text, /hosts|readOnly|dot-vault/);
+  const v = lib.readVault(f);
+  assert.equal(v.secrets.MODEL_KEY.value, "sk-abc");
+  assert.equal(v.secrets.MAIL.value, "p:w");
+  assert.equal(v.secrets.MAIL.app, "mail");
+  assert.deepEqual(v.allow, ["example.org"]);
+  assert.equal(lib.modelProviders(lib.readModel(f)).cloud.upstream, "https://api.example.com/v1");
+  assert.equal(readFileSync(join(dir, ".ancien.dot.avant-migration"), "utf8"), old, "l'ancien est gardé");
+  assert.equal(cli("migrate", f), "", "déjà au format actuel");
+  cli("new", join(dir, "neuf2.dot"), "neuf2");
+  assert.equal(cli("migrate", join(dir, "neuf2.dot")), "", "un dot neuf est déjà au format actuel");
+});
+
+test("blank : la copie sort au format actuel, sans sauvegarde", () => {
+  const from = join(dir, "vieux-src.dot");
+  writeFileSync(from, sample);
+  cli("blank", from, join(dir, "vieux-copie.dot"), "vieux-copie");
+  const text = readFileSync(join(dir, "vieux-copie.dot"), "utf8");
+  assert.doesNotMatch(text, /hosts|dot-vault:8080\/http/);
+  assert.equal(lib.readVault(join(dir, "vieux-copie.dot")).secrets.MODEL_KEY.value, "sk-abc");
+  assert.throws(() => readFileSync(join(dir, ".vieux-copie.dot.avant-migration")));
+});

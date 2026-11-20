@@ -22,6 +22,7 @@
 #   restart / reload        redémarrer / reconstruire l'image puis redémarrer (après une modification du code)
 #   chat, ask "…", send fichier, livrables, secret, quarantaine, apps, suivre, rpc, attach, shell
 #   doctor, journal, status [--json], logs
+#   migrer                  mettre son fichier .dot au format actuel (fait aussi à chaque démarrage)
 set -euo pipefail
 
 # Terminal d'un éditeur en snap (VS Code, VSCodium) : il remplace XDG_DATA_HOME par un dossier propre
@@ -121,6 +122,15 @@ if [ -n "$TARGET" ]; then
   export DOT_NAME="$NAME" DOT_DIR="$DIR" DOT_STATE="$STATE" DOT_CONTAINER="$ID" DOT_VAULT_NAME="$VAULT" DOT_ENGINE_BIN="$ENGINE" DOT_CLI="$ROOT/dot"
 fi
 
+# Un .dot d'un ancien format : réécrit au format actuel, sauvegarde à côté (dotfile.mjs, migrate).
+migrate_file() { # fichier .dot
+  local f="$1" out
+  out="$(dotfile_tool -v "$(dirname "$f"):/d" "$IMAGE" /opt/dot/dotfile.mjs migrate "/d/$(basename "$f")")" || return 1
+  [ -z "$out" ] && return 0
+  echo "$(basename "$f") mis au format actuel (l'ancien est gardé : $(dirname "$f")/.$(basename "$f").avant-migration) :"
+  echo "$out"
+}
+
 # env et model sont extraits du fichier pour le dot, qui ne voit jamais ce fichier (le vault y est).
 extract() {
   mkdir -p "$RUN"
@@ -214,7 +224,8 @@ copy_dot() { # source destination vierge(0|1)
   else
     if [ "$ENGINE" = podman ]; then podman unshare cp -a "$src/." "$dest/"; else cp -a "$src/." "$dest/"; fi
     [ "$sname" != "$dname" ] && mv "$dest/$sname.dot" "$dest/$dname.dot"
-    rm -rf "$dest/state/.run" "$dest/state/channel/rpc.sock" "$dest/.outils.token"
+    rm -rf "$dest/state/.run" "$dest/state/channel/rpc.sock" "$dest/.outils.token" "$dest"/.*.avant-*
+    migrate_file "$dest/$dname.dot" >/dev/null
   fi
   mkdir -p "$dest"/{skills,extensions,state}
   remember "$dname" "$dest"
@@ -320,6 +331,7 @@ DESKTOP
     image_behind_code && echo "⚠️ L'image est plus ancienne que le code : le dot démarre sans les dernières modifications. ./dot @$NAME reload pour reconstruire l'image et redémarrer." >&2
     # Créés ici, à l'utilisateur de la machine : sinon le moteur les crée lui-même, à un autre propriétaire.
     mkdir -p "$DIR"/{skills,extensions} "$STATE"/{agent,memory,inbox,workspace,browser,logs,channel/in,channel/out,livrables,apps}
+    migrate_file "$DOTFILE" || { echo "Le fichier $DOTFILE ne peut pas être utilisé tel quel (voir ci-dessus)." >&2; exit 1; }
     extract || { echo "Le fichier $DOTFILE ne peut pas être utilisé tel quel (voir ci-dessus)." >&2; exit 1; }
     network "$NET_INTERNAL" --internal
     network "$NET_EXTERNAL"
@@ -412,6 +424,11 @@ DESKTOP
   shell)
     running "$ID" || { echo "Le dot « $NAME » ne tourne pas." >&2; exit 1; }
     $ENGINE exec -it "$ID" bash
+    ;;
+  migrer)
+    out="$(migrate_file "$DOTFILE")" || exit 1
+    echo "${out:-$(basename "$DOTFILE") est déjà au format actuel.}"
+    running "$VAULT" && [ -n "$out" ] && echo "Le coffre relit le fichier de lui-même ; le dot prend les changements de env au prochain ./dot @$NAME restart."
     ;;
   doctor)
     echo "Machine hôte (dot « $NAME », $DIR) :"
