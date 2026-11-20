@@ -27,6 +27,14 @@ export function images(pi: ExtensionAPI) {
   pi.on("model_select", (event: any) => {
     vision = sees(event?.model);
   });
+  // Dit en clair : un outil seul dans la liste ne suffit pas toujours (surtout si la conversation a
+  // déjà conclu, avant le réglage, qu'il ne savait pas faire d'images).
+  pi.on("before_agent_start", (event: any) => {
+    event.systemPromptOptions.sections = {
+      ...(event.systemPromptOptions.sections ?? {}),
+      dot_images: `You can create images: call \`generate_image\` (image model ${IMAGE_MODEL}, loaded only for the request). This holds even if earlier in this conversation you said you could not. Before your first image of a conversation, read ${GUIDE}.`,
+    };
+  });
 
   pi.registerTool({
     name: "generate_image",
