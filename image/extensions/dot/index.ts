@@ -151,13 +151,25 @@ export default function (pi: ExtensionAPI) {
   // Au démarrage du dot (une fois par processus, pas à un rechargement ni à /new) : les tâches et les
   // veilles marquées « au démarrage ». Une tâche manquée pendant l'arrêt et aussi « au démarrage » ne
   // tourne qu'une fois : ce passage compte pour elle.
+  const START_GAP_MINUTES = 30;
   function startTasks(at: Date) {
     if (shared.startDone) return;
     shared.startDone = true;
     const schedules = loadSchedules();
+    const pending = loadState().events.map((e) => e.text);
     let changed = false;
     for (const s of [...schedules]) {
       if (!s.onStart || s.paused) continue;
+      // Déjà dans la file (un démarrage coupé avant de la faire) : elle sera faite, une fois.
+      if (pending.some((t) => t.includes(`Tâche planifiée ${s.id} `))) {
+        log("schedule.start_skipped", { schedule: s.id, reason: "déjà en attente" });
+        continue;
+      }
+      // Des redémarrages rapprochés (un essai, une panne) ne la relancent pas à chaque fois.
+      if (s.lastRun && at.getTime() - new Date(s.lastRun).getTime() < START_GAP_MINUTES * 60_000) {
+        log("schedule.start_skipped", { schedule: s.id, reason: `lancée il y a moins de ${START_GAP_MINUTES} min` });
+        continue;
+      }
       enqueue("tâche", `[dot:tâche] ${stamp()}\nTâche planifiée ${s.id} (au démarrage du dot) :\n${s.prompt}`, { schedule: s.id, onStart: true });
       s.lastRun = at.toISOString();
       if (s.nextRun && new Date(s.nextRun) <= at) s.nextRun = nextAfter(s, at)?.toISOString() ?? "";

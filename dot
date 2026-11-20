@@ -400,6 +400,8 @@ DESKTOP
     if running "$OUTILS"; then quiet $ENGINE stop -t 5 "$OUTILS"; fi
     if running "$VAULT"; then quiet $ENGINE stop -t 5 "$VAULT"; fi
     $ENGINE rm -f "$ID" "$OUTILS" "$VAULT" >/dev/null 2>&1 || true
+    # Pour le veilleur : arrêté, il reprend l'écoute du bot tout de suite (le dot le pose aussi en s'arrêtant).
+    mkdir -p "$STATE/channel" && touch "$STATE/channel/stopped"
     echo "Dot « $NAME » arrêté. Il reprendra au prochain démarrage."
     ;;
   restart)

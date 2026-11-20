@@ -10,13 +10,15 @@ Object.assign(process.env, { DOT_HOME: home, DOT_AUTONOMY: "prudent", DOT_TICK_M
 mkdirSync(join(home, "memory"), { recursive: true });
 mkdirSync(join(home, "workspace"), { recursive: true }); // là où tournent les commandes des veilles
 // En pause : les événements s'accumulent sans lancer de run, on peut les compter.
-writeFileSync(join(home, "memory", "state.json"), JSON.stringify({ events: [], paused: true, projectsMigrated: true, nextReview: "2099-01-01T00:00:00Z" }));
+writeFileSync(join(home, "memory", "state.json"), JSON.stringify({ events: [{ id: "x", kind: "tâche", text: "[dot:tâche] …\nTâche planifiée en-file (au démarrage du dot) :\ndéjà en attente" }], paused: true, projectsMigrated: true, nextReview: "2099-01-01T00:00:00Z" }));
 const past = new Date(Date.now() - 3600_000).toISOString();
 const future = new Date(Date.now() + 3600_000).toISOString();
 writeFileSync(join(home, "memory", "schedules.json"), JSON.stringify([
   { id: "seul", prompt: "au démarrage seulement", onStart: true, nextRun: "" },
   { id: "brief", prompt: "le brief", at: "07:00", onStart: true, nextRun: past }, // manqué pendant l'arrêt, et au démarrage : une fois
   { id: "plus-tard", prompt: "pas encore", every: 60, nextRun: future },
+  { id: "recente", prompt: "lancée il y a 10 min", onStart: true, nextRun: "", lastRun: new Date(Date.now() - 600_000).toISOString() },
+  { id: "en-file", prompt: "déjà en attente", onStart: true, nextRun: "" },
 ]));
 writeFileSync(join(home, "memory", "watches.json"), JSON.stringify([
   { id: "w", prompt: "une page", command: `echo x > ${join(home, "veille-lancee")}`, every: 60, onStart: true, nextCheck: future },
@@ -52,6 +54,8 @@ test("les tâches « au démarrage » partent ; la tâche manquée et au démarr
   assert.equal(texts.filter((t) => /Tâche planifiée seul \(au démarrage du dot\)/.test(t)).length, 1);
   assert.equal(texts.filter((t) => /Tâche planifiée brief/.test(t)).length, 1, "pas de double brief");
   assert.ok(!texts.some((t) => /plus-tard/.test(t)));
+  assert.ok(!texts.some((t) => /recente/.test(t)), "lancée il y a 10 min : pas de nouveau");
+  assert.equal(texts.filter((t) => /Tâche planifiée en-file /.test(t)).length, 1, "déjà en attente : pas en double");
   const brief = schedules().find((s) => s.id === "brief");
   assert.ok(new Date(brief.nextRun) > new Date(), "son échéance passe à demain 7 h");
   assert.equal(schedules().find((s) => s.id === "seul").nextRun, "", "toujours là, sans échéance");
