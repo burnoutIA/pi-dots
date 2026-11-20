@@ -6,7 +6,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { render as renderLive } from "./live.ts";
 import { objectiveBlock, readPlan } from "./plan.ts";
-import { budgetReport } from "./budget.ts";
+import { budgetReport, declared } from "./budget.ts";
 import { type ChannelCommand, HOME, LIVE_FILE, logEvents, shared, since, AUTONOMOUS } from "./common.ts";
 
 // --- Commandes pour les canaux -------------------------------------------------------------------
@@ -139,6 +139,10 @@ export function channelCommands(pi: ExtensionAPI): ChannelCommand[] {
       return Promise.resolve(file ? { text: relative(LIVRABLES, file), files: [file] } : { text: "Livrable introuvable : /livrables pour la liste." });
     } },
     { name: "suivre", description: "Voir le run en cours, en direct", run: () => text(liveSnapshot()) },
+    { name: "outils", description: "Les outils déclarés au modèle de la conversation", run: () => {
+      const names = declared(pi).map((t: any) => t.name);
+      return text(`${names.length} outils déclarés au modèle :\n${names.join(", ")}`);
+    } },
     { name: "pause", description: "Mettre son autonomie en pause", run: () => (shared.setPaused(true), text("Autonomie en pause : je ne travaille plus de moi-même. Je réponds toujours à tes messages.")) },
     { name: "resume", description: "Reprendre son autonomie", run: () => (shared.setPaused(false), text("Autonomie reprise.")) },
   ].filter((c) => AUTONOMOUS || (c.name !== "pause" && c.name !== "resume"));

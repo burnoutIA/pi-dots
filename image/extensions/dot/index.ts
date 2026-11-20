@@ -109,6 +109,22 @@ export default function (pi: ExtensionAPI) {
 
   const tools = registerTools(pi);
   images(pi); // generate_image, seulement avec DOT_IMAGE_MODEL
+  // Une session reprise (la conversation, au redémarrage) retrouve les outils actifs qu'elle avait
+  // enregistrés : un outil du dot ajouté depuis (generate_image…) resterait invisible au modèle. Les
+  // outils directs du dot sont réactivés ; ceux qu'il a choisi de différer (budget) le restent.
+  pi.on("session_start", () => {
+    try {
+      const all = (pi as any).getAllTools?.() ?? [];
+      const active = new Set<string>((pi as any).getActiveTools?.() ?? []);
+      const ours = all.filter((t: any) => (t.name === "generate_image" || tools.has(t.name)) && (t.exposure ?? "direct") === "direct" && !active.has(t.name)).map((t: any) => t.name);
+      if (ours.length) {
+        (pi as any).setActiveTools([...active, ...ours]);
+        log("tools.reactivated", { tools: ours });
+      }
+    } catch (error: any) {
+      log("tools.reactivate_failed", { error: String(error?.message ?? error).slice(0, 200) });
+    }
+  });
   injections(pi); // conversation et runs : tout résultat venu du dehors est analysé
   apps(pi); // conversation et runs : les apps en marche dans dot-outils
   if (WORKER) {
@@ -335,7 +351,22 @@ export default function (pi: ExtensionAPI) {
       // Le titre dit de quoi il s'agit : la 2e ligne de l'événement (la 1re est son en-tête daté).
       const what = event.text.split("\n")[1]?.replace(/\s+/g, " ").trim().slice(0, 70);
       const label = `${event.kind}${what ? ` · ${what}` : ""}`;
-      changeState((s) => (s.running = { label, since: now() }));
+      // L'essai compte dès le départ : un run coupé par un arrêt (redémarrage, panne) en est un, sinon
+      // il repartirait à chaque démarrage sans fin.
+      changeState((s) => {
+        s.running = { label, since: now() };
+        const e = s.events.find((x) => x.id === event.id);
+        if (e) e.tries = (e.tries ?? 0) + 1;
+      });
+      if ((event.tries ?? 0) >= 3) {
+        changeState((s) => {
+          delete s.running;
+          s.events = s.events.filter((x) => x.id !== event.id);
+        });
+        log("event.abandoned", { event: event.id, kind: event.kind, tries: event.tries });
+        report(label, `Abandonné après ${event.tries} essais sans réussite (coupés ou en échec).`);
+        return;
+      }
       const prep = await prepareRun("dot-evenements", [`event:${event.id}`, ...(event.source ? [event.source] : [])]);
       const result = await runWorker(eventPrompt(event), { label, kind: `event:${event.kind}`, session: prep.session, exposed: prep.exposed });
       if (result.unavailable) {
@@ -347,8 +378,7 @@ export default function (pi: ExtensionAPI) {
         delete s.running;
         const e = s.events.find((x) => x.id === event.id);
         if (!e) return;
-        e.tries = (e.tries ?? 0) + 1;
-        if (result.ok || e.tries >= 3) s.events = s.events.filter((x) => x.id !== event.id);
+        if (result.ok || (e.tries ?? 0) >= 3) s.events = s.events.filter((x) => x.id !== event.id);
         if (!result.ok) s.backoffUntil = later(2);
       });
       report(label, result.text);
