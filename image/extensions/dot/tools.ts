@@ -371,13 +371,15 @@ export function registerTools(pi: ExtensionAPI): Map<string, any> {
     label: "schedule",
     description:
       "Manage scheduled tasks. When a task is due, a work run receives its prompt as a `[dot:tâche]` message. " +
-      "action: `add` (prompt and exactly one of every_minutes, at, once), `list`, `remove`, `pause`, `resume` (id). " +
-      "Tasks survive restarts; a task due while the environment was off runs at the next start unless catch_up is false.",
+      "action: `add` (prompt, and one of every_minutes, at, once, and/or on_start), `list`, `remove`, `pause`, `resume` (id), `update` (id, on_start and/or catch_up). " +
+      "on_start: the task also runs each time the dot starts (alone: only then), e.g. a daily brief at 07:00 and at start. " +
+      "Tasks survive restarts; a task due while the environment was off runs at the next start unless catch_up is false (with on_start, that start run counts as the missed one).",
     promptSnippet: "schedule: run a prompt later, at a fixed time, or on a recurring basis",
     parameters: Type.Object({
-      action: Type.String({ description: "add | list | remove | pause | resume" }),
+      action: Type.String({ description: "add | list | remove | pause | resume | update" }),
       id: Type.Optional(Type.String()),
       prompt: Type.Optional(Type.String({ description: "What to do when the task is due, written for yourself" })),
+      on_start: Type.Optional(Type.Boolean({ description: "Also run it each time the dot starts (alone: only at start)" })),
       every_minutes: Type.Optional(Type.Number({ description: "Repeat every N minutes" })),
       at: Type.Optional(Type.String({ description: "Local time HH:MM, every day (or on `days`)" })),
       days: Type.Optional(Type.Array(Type.Number(), { description: "With `at`: days of the week, 0 = Sunday … 6 = Saturday" })),
@@ -394,7 +396,8 @@ export function registerTools(pi: ExtensionAPI): Map<string, any> {
           if (ASK_FIRST) return answer(askFirst("a scheduled task"), true);
           const prompt = String(args.prompt ?? "").trim();
           const kinds = [args.every_minutes, args.at, args.once].filter((v) => v !== undefined && v !== "");
-          if (!prompt || kinds.length !== 1) return answer("`add` needs a prompt and exactly one of every_minutes, at, once.", true);
+          if (!prompt || kinds.length > 1 || (!kinds.length && args.on_start !== true)) return answer("`add` needs a prompt and one of every_minutes, at, once, and/or on_start: true.", true);
+          if (args.once && args.on_start) return answer("`once` and `on_start` do not go together: one task each.", true);
           if (args.at && !/^([01]?\d|2[0-3]):[0-5]\d$/.test(args.at)) return answer("`at` must be HH:MM.", true);
           if (args.every_minutes !== undefined && !(args.every_minutes >= 1)) return answer("`every_minutes` must be at least 1.", true);
           if (args.once && Number.isNaN(new Date(args.once).getTime())) return answer("`once` is not a valid date.", true);
@@ -404,9 +407,10 @@ export function registerTools(pi: ExtensionAPI): Map<string, any> {
           if (Array.isArray(args.days) && args.days.length) s.days = args.days.map(Number).filter((d: number) => d >= 0 && d <= 6);
           if (args.once) s.once = new Date(args.once).toISOString();
           if (args.catch_up === false) s.catchUp = false;
+          if (args.on_start === true) s.onStart = true;
           const next = nextAfter(s, new Date());
-          if (!next) return answer("This task would never run.", true);
-          s.nextRun = next.toISOString();
+          if (!next && !s.onStart) return answer("This task would never run.", true);
+          s.nextRun = next ? next.toISOString() : "";
           schedules.push(s);
           writeJson(SCHEDULES_FILE, schedules);
           return answer(`Scheduled: ${describeSchedule(s)}`);
@@ -430,8 +434,26 @@ export function registerTools(pi: ExtensionAPI): Map<string, any> {
           writeJson(SCHEDULES_FILE, schedules);
           return answer(describeSchedule(s));
         }
+        case "update": {
+          const s = find();
+          if (!s) return answer(`No task ${args.id}.`, true);
+          if (ASK_FIRST) return answer(askFirst("changing a scheduled task"), true);
+          if (args.on_start === undefined && args.catch_up === undefined) return answer("`update` needs on_start and/or catch_up.", true);
+          if (args.on_start === false && !s.once && !s.every && !s.at) return answer("This task only runs at start: remove it instead.", true);
+          if (args.on_start === true && s.once) return answer("A one-time task cannot run at start: add a separate task with on_start.", true);
+          if (args.on_start !== undefined) {
+            if (args.on_start) s.onStart = true;
+            else delete s.onStart;
+          }
+          if (args.catch_up !== undefined) {
+            if (args.catch_up) delete s.catchUp;
+            else s.catchUp = false;
+          }
+          writeJson(SCHEDULES_FILE, schedules);
+          return answer(describeSchedule(s));
+        }
         default:
-          return answer("Unknown action: use add, list, remove, pause or resume.", true);
+          return answer("Unknown action: use add, list, remove, pause, resume or update.", true);
       }
     },
   });
@@ -441,12 +463,14 @@ export function registerTools(pi: ExtensionAPI): Map<string, any> {
     label: "watch",
     description:
       "Watch something by running a shell command regularly inside your environment (no model involved). When its output changes, a work run receives a `[dot:veille]` message with the old and new output. " +
-      "The first run only records a baseline. action: `add` (command, every_minutes, prompt), `list`, `remove` / `pause` / `resume` (id). " +
+      "The first run only records a baseline. action: `add` (command, every_minutes, prompt, on_start), `list`, `remove` / `pause` / `resume` (id), `update` (id, on_start). " +
+      "on_start: also check it as soon as the dot starts, instead of waiting for its next check. " +
       "Make the command print only what matters (a title, a count, a version), so harmless noise does not trigger a run.",
     promptSnippet: "watch: trigger a run when the output of a command changes",
     parameters: Type.Object({
-      action: Type.String({ description: "add | list | remove | pause | resume" }),
+      action: Type.String({ description: "add | list | remove | pause | resume | update" }),
       id: Type.Optional(Type.String()),
+      on_start: Type.Optional(Type.Boolean({ description: "Also check it as soon as the dot starts" })),
       command: Type.Optional(Type.String({ description: "Shell command (bash) whose output is watched" })),
       every_minutes: Type.Optional(Type.Number({ description: "How often to run it, in minutes (at least 1)" })),
       prompt: Type.Optional(Type.String({ description: "What this watch is for and what to do when it changes, written for yourself" })),
@@ -454,7 +478,7 @@ export function registerTools(pi: ExtensionAPI): Map<string, any> {
     async execute(_id: string, args: any) {
       const watches = loadWatches();
       const find = () => watches.find((w) => w.id === args.id);
-      const show = (w: Watch) => `${w.id} · every ${w.every} min${w.paused ? " · paused" : ""} · ${w.command} · ${w.prompt}`;
+      const show = (w: Watch) => `${w.id} · every ${w.every} min${w.onStart ? " and at start" : ""}${w.paused ? " · paused" : ""} · ${w.command} · ${w.prompt}`;
       switch (args.action) {
         case "list":
           return answer(watches.length ? watches.map(show).join("\n") : "No watch.");
@@ -464,7 +488,7 @@ export function registerTools(pi: ExtensionAPI): Map<string, any> {
           const prompt = String(args.prompt ?? "").trim();
           const every = Number(args.every_minutes);
           if (!command || !prompt || !(every >= 1)) return answer("`add` needs command, prompt and every_minutes (≥ 1).", true);
-          const w: Watch = { id: newId(), command, every, prompt, nextCheck: now() };
+          const w: Watch = { id: newId(), command, every, prompt, nextCheck: now(), ...(args.on_start === true ? { onStart: true } : {}) };
           watches.push(w);
           writeJson(WATCHES_FILE, watches);
           return answer(`Watching: ${show(w)}`);
@@ -484,8 +508,18 @@ export function registerTools(pi: ExtensionAPI): Map<string, any> {
           writeJson(WATCHES_FILE, watches);
           return answer(show(w));
         }
+        case "update": {
+          const w = find();
+          if (!w) return answer(`No watch ${args.id}.`, true);
+          if (ASK_FIRST) return answer(askFirst("changing a watch"), true);
+          if (args.on_start === undefined) return answer("`update` needs on_start.", true);
+          if (args.on_start) w.onStart = true;
+          else delete w.onStart;
+          writeJson(WATCHES_FILE, watches);
+          return answer(show(w));
+        }
         default:
-          return answer("Unknown action: use add, list, remove, pause or resume.", true);
+          return answer("Unknown action: use add, list, remove, pause, resume or update.", true);
       }
     },
   });

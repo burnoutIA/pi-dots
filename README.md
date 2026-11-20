@@ -296,6 +296,7 @@ Toutes les 15 s, un battement lit le plan **sans passer par le modèle**. Il ne 
 - **File** : un seul run à la fois, et seulement quand la conversation est inactive. Tes messages passent d'abord.
 - **Accès au modèle** : le coffre voit passer tous les appels au modèle et les fait passer un par un (`DOT_MODEL_SLOTS`), la conversation avant les runs. Juste après un appel de la conversation, un run attend quelques secondes : il ne s'intercale pas au milieu de ton tour. Un serveur local ne sert bien qu'un contexte à la fois ; deux appels en parallèle se disputent son cache et ralentissent tout. pi étiquette ses appels (en-tête `x-dot-role`, retiré par le coffre) ; la file vaut pour un dot, et c'est au serveur de modèles de départager plusieurs dots.
 - **Reprise** : un todo coupé par un arrêt est repris au démarrage ; une tâche planifiée échue pendant un arrêt est lancée au démarrage.
+- **Au démarrage** : une tâche planifiée ou une veille peut aussi partir à chaque démarrage du dot (« fais-moi le brief de la journée à 7 h et au démarrage »), ou seulement à ce moment-là. Une tâche manquée pendant l'arrêt et aussi « au démarrage » ne tourne qu'une fois ; une veille « au démarrage » est vérifiée tout de suite. Ni un rechargement, ni `/new` ne les relancent.
 - **Garde-fous** :
   - un todo non terminé après `DOT_MAX_RUNS` runs passe en attente, et le dot te demande de l'aide ;
   - un plan qui ne change rien n'est réexaminé qu'au prochain changement du projet (carte modifiée, todo ajouté ou terminé), ou après `DOT_RECHECK_MINUTES` en autonomie `libre` ;

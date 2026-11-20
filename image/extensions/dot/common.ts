@@ -58,7 +58,7 @@ export interface State {
   appliedModel?: string; // dernier DOT_MODEL imposé à la conversation reprise
   conversationSession?: string; // le fichier de session de la conversation, que le hub reprend au redémarrage
 }
-export interface Watch { id: string; command: string; every: number; prompt: string; paused?: boolean; hash?: string; output?: string; nextCheck: string }
+export interface Watch { id: string; command: string; every: number; prompt: string; paused?: boolean; onStart?: boolean; hash?: string; output?: string; nextCheck: string }
 
 // --- Fichiers ----------------------------------------------------------------------------------
 
@@ -101,8 +101,9 @@ export function since(iso?: string): string {
 }
 
 export function describeSchedule(s: Schedule): string {
-  const when = s.once ? `une fois, le ${local(s.once)}` : s.every ? `toutes les ${s.every} min` : `à ${s.at}${s.days?.length ? ` (jours ${s.days.join(",")})` : " chaque jour"}`;
-  return `${s.id} · ${when}${s.paused ? " · en pause" : ` · prochaine : ${local(s.nextRun)}`} · ${s.prompt}`;
+  const timed = s.once ? `une fois, le ${local(s.once)}` : s.every ? `toutes les ${s.every} min` : s.at ? `à ${s.at}${s.days?.length ? ` (jours ${s.days.join(",")})` : " chaque jour"}` : "";
+  const when = [timed, s.onStart ? "au démarrage du dot" : ""].filter(Boolean).join(" et ");
+  return `${s.id} · ${when}${s.paused ? " · en pause" : s.nextRun ? ` · prochaine : ${local(s.nextRun)}` : ""} · ${s.prompt}`;
 }
 
 export function shell(command: string): Promise<string> {
@@ -125,6 +126,7 @@ export interface Shared {
   reply?: (text: string) => void; // posé par le canal qui a lancé une commande du dot
   lastCtx?: any;
   tickTimer?: ReturnType<typeof setInterval>;
+  startDone?: boolean; // les tâches « au démarrage » de ce processus sont lancées
   running?: boolean; // un run tourne : survit au rechargement des extensions, comme le run lui-même
 }
 

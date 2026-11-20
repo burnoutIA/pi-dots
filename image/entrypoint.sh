@@ -83,6 +83,9 @@ if (env.DOT_PROVIDER) settings.defaultProvider = env.DOT_PROVIDER;
 if (env.DOT_MODEL) settings.defaultModel = env.DOT_MODEL;
 if (env.DOT_THINKING) settings.defaultThinkingLevel = env.DOT_THINKING;
 settings.quietStartup ??= "header";
+// pi charge d'office son extension llama.cpp (/llama) : inutile ici, les modèles locaux passent par harn.
+const ext = (settings.extensions ??= []);
+if (!ext.includes("-builtin:llama.cpp")) ext.push("-builtin:llama.cpp");
 fs.writeFileSync(file, JSON.stringify(settings, null, 2) + "\n");
 EOF
 

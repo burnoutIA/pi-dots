@@ -131,7 +131,7 @@ export default function (pi: ExtensionAPI) {
     const schedules = loadSchedules();
     let changed = false;
     for (const s of [...schedules]) {
-      if (s.paused || at < new Date(s.nextRun)) continue;
+      if (s.paused || !s.nextRun || at < new Date(s.nextRun)) continue;
       const late = at.getTime() - new Date(s.nextRun).getTime();
       if (s.catchUp !== false || late <= LATE_SKIP_MS) {
         const missed = late > LATE_SKIP_MS ? ` (prévue le ${local(s.nextRun)}, lancée en retard : l'environnement était éteint)` : "";
@@ -146,6 +146,28 @@ export default function (pi: ExtensionAPI) {
       changed = true;
     }
     if (changed) writeJson(SCHEDULES_FILE, schedules);
+  }
+
+  // Au démarrage du dot (une fois par processus, pas à un rechargement ni à /new) : les tâches et les
+  // veilles marquées « au démarrage ». Une tâche manquée pendant l'arrêt et aussi « au démarrage » ne
+  // tourne qu'une fois : ce passage compte pour elle.
+  function startTasks(at: Date) {
+    if (shared.startDone) return;
+    shared.startDone = true;
+    const schedules = loadSchedules();
+    let changed = false;
+    for (const s of [...schedules]) {
+      if (!s.onStart || s.paused) continue;
+      enqueue("tâche", `[dot:tâche] ${stamp()}\nTâche planifiée ${s.id} (au démarrage du dot) :\n${s.prompt}`, { schedule: s.id, onStart: true });
+      s.lastRun = at.toISOString();
+      if (s.nextRun && new Date(s.nextRun) <= at) s.nextRun = nextAfter(s, at)?.toISOString() ?? "";
+      changed = true;
+    }
+    if (changed) writeJson(SCHEDULES_FILE, schedules);
+    const watches = loadWatches();
+    const early = watches.filter((w) => w.onStart && !w.paused);
+    for (const w of early) w.nextCheck = at.toISOString();
+    if (early.length) writeJson(WATCHES_FILE, watches);
   }
 
   function dueWatches(at: Date) {
@@ -407,6 +429,7 @@ export default function (pi: ExtensionAPI) {
     changeState((s) => (s.lastAlive = at.toISOString()));
     // Sans autonomie (DOT_AUTONOMY=aucune), le battement ne lance rien : ni tâche, ni veille, ni revue, ni run.
     if (AUTONOMOUS) {
+      startTasks(at);
       dueSchedules(at);
       dueWatches(at);
     }
