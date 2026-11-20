@@ -54,6 +54,8 @@ class Watch(threading.Thread):
         self.config_mtime = None
         self.shared_logged = False
         self.was_running = None  # inconnu au lancement du veilleur : pas d'annonce
+        self.listening = False
+        self.poll_error = ""
 
     def log(self, kind: str, **data):
         try:
@@ -199,6 +201,7 @@ class Watch(threading.Thread):
 
             if self.running():
                 offset = 0  # le dot lit lui-même ses messages ; on reprendra à sa suite
+                self.listening = False
                 self.was_running = True
                 self.release()
                 self.stopping.wait(10)
@@ -221,9 +224,17 @@ class Watch(threading.Thread):
                 continue
 
             # Dot éteint : le veilleur écoute son bot à sa place.
+            if not self.listening:
+                self.listening = True
+                self.log("watcher.listen")  # il écoute le bot à la place du dot
             try:
                 updates = self.telegram("getUpdates", {"offset": offset or None, "timeout": 25, "allowed_updates": ["message"]}, timeout=40) or []
-            except Exception:
+                self.poll_error = ""
+            except Exception as error:
+                detail = str(getattr(error, "code", "") or error)[:200]
+                if detail != self.poll_error:  # une fois par erreur, pas toutes les 10 s
+                    self.poll_error = detail
+                    self.log("watcher.telegram_error", error=detail)
                 self.stopping.wait(10)
                 continue
             for update in updates:
