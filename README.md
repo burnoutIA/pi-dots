@@ -212,7 +212,8 @@ Ces commandes sont instantanées : elles ne passent pas par le modèle. S'y ajou
 ### Allumer et éteindre à distance : le veilleur
 
 Un dot éteint ne lit plus rien. Pour `/allumer` depuis Telegram, il faut le **veilleur**, un petit programme qui tourne sur ta machine, hors des dots. **Un seul veilleur pour tous les dots** : il suit les dots connus de l'application, et pour chacun qui a Telegram :
-- dot **éteint** : il écoute son bot à sa place, le rallume sur `/allumer`, et répond « je suis éteint » au reste ;
+- dot **éteint** : il écoute son bot à sa place, le rallume sur `/allumer` (une réaction 👀 sur ton message, « J'allume… », l'animation « en train d'écrire » pendant le démarrage, puis ✅), et répond « je suis éteint » au reste ;
+- dot qui **s'éteint** (l'app fermée, `./dot stop`, une panne) : il te prévient sur Telegram (💤) ;
 - dot **allumé** : il n'écoute pas son bot (un bot n'a qu'un lecteur, le dot) ; il attend seulement que le dot lui transmette un `/eteindre`.
 
 Un dot créé ou supprimé est pris en compte dans la minute. Pour chaque dot, il ne fait que lire un petit fichier toutes les 10 secondes : quelques millisecondes de CPU par minute.

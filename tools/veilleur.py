@@ -53,6 +53,7 @@ class Watch(threading.Thread):
         self.owner, self.token = 0, ""
         self.config_mtime = None
         self.shared_logged = False
+        self.was_running = None  # inconnu au lancement du veilleur : pas d'annonce
 
     def log(self, kind: str, **data):
         try:
@@ -117,6 +118,44 @@ class Watch(threading.Thread):
     def running(self) -> bool:
         return is_running(self.dir, self.name_)
 
+    def react(self, message_id: int, emoji: str):
+        """Une réaction sur ton message : il est lu, c'est pris en compte."""
+        try:
+            self.telegram("setMessageReaction", {"chat_id": self.owner, "message_id": message_id, "reaction": [{"type": "emoji", "emoji": emoji}]})
+        except Exception:
+            pass
+
+    def typing_while(self, done: threading.Event):
+        """L'animation « en train d'écrire » de Telegram (elle dure 5 s) jusqu'à ce que ce soit fini."""
+        while not done.is_set():
+            try:
+                self.telegram("sendChatAction", {"chat_id": self.owner, "action": "typing"}, timeout=10)
+            except Exception:
+                pass
+            done.wait(4)
+
+    def start_dot(self, message_id: int) -> bool:
+        self.react(message_id, "👀")
+        others = self.others()
+        shared = f" (ce bot sert aussi à {', '.join(others)} : un bot par dot, pour choisir lequel tu allumes)" if others else ""
+        self.say(f"J'allume {self.name_}…{shared}")
+        done = threading.Event()
+        threading.Thread(target=self.typing_while, args=(done,), daemon=True).start()
+        try:
+            error = self.dot("start")
+        finally:
+            done.set()
+        if error:
+            self.log("watcher.start_failed", error=error[:500])
+            self.react(message_id, "👎")
+            self.say(f"Je n'arrive pas à allumer {self.name_} :\n{error[:800]}")
+            return False
+        self.log("watcher.start_dot")
+        self.was_running = True
+        self.react(message_id, "👍")
+        self.say(f"✅ {self.name_} est allumé. Je t'écoute.")
+        return True
+
     def bot_in_use(self) -> list:
         """Les autres dots de ce bot qui tournent : ils le lisent, le veilleur ne doit pas l'écouter."""
         with LOCK:
@@ -155,13 +194,22 @@ class Watch(threading.Thread):
                 if action == "stop" and self.running():
                     self.dot("stop")
                     self.log("watcher.stop")
-                    self.say("Dot éteint. /allumer pour le relancer.")
+                    self.was_running = False
+                    self.say(f"💤 {self.name_} est éteint. /allumer pour le relancer.")
 
             if self.running():
                 offset = 0  # le dot lit lui-même ses messages ; on reprendra à sa suite
+                self.was_running = True
                 self.release()
                 self.stopping.wait(10)
                 continue
+
+            # Il tournait, il ne tourne plus (l'app fermée, ./dot stop, une panne) : la personne le sait.
+            if self.was_running:
+                self.was_running = False
+                self.log("watcher.saw_stop")
+                self.say(f"💤 {self.name_} s'est éteint. Tes messages ne lui parviennent plus : /allumer pour le relancer.")
+            self.was_running = False
 
             # Un autre dot de ce bot tourne (il le lit), ou un autre dot éteint l'écoute déjà.
             if self.bot_in_use() or not self.claim():
@@ -191,19 +239,14 @@ class Watch(threading.Thread):
                     continue
                 if text.startswith("/allumer") or text.startswith("/start"):
                     # On confirme la lecture avant d'allumer : sinon le dot relirait « /allumer ».
-                    self.telegram("getUpdates", {"offset": offset, "timeout": 0})
-                    others = self.others()
-                    shared = f" (ce bot sert aussi à {', '.join(others)} : un bot par dot, pour choisir lequel tu allumes)" if others else ""
-                    self.say(f"J'allume {self.name_}…{shared}")
-                    error = self.dot("start")
-                    if error:
-                        self.log("watcher.start_failed", error=error[:500])
-                        self.say(f"Je n'arrive pas à allumer {self.name_} :\n{error[:800]}")
-                        continue
-                    self.log("watcher.start_dot")
-                    self.say(f"{self.name_} est allumé. Je t'écoute.")
-                    break
-                self.say(f"{self.name_} est éteint, ton message ne lui a pas été transmis. /allumer pour le relancer.")
+                    try:
+                        self.telegram("getUpdates", {"offset": offset, "timeout": 0})
+                    except Exception:
+                        pass
+                    if self.start_dot(msg.get("message_id", 0)):
+                        break
+                    continue
+                self.say(f"💤 {self.name_} est éteint, ton message ne lui a pas été transmis. /allumer pour le relancer.")
         self.forget_token()
 
 
