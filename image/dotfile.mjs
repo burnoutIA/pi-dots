@@ -22,6 +22,7 @@
 //   node dotfile.mjs set <fichier.dot> CLE valeur       → un réglage de env (commentaires gardés)
 //   node dotfile.mjs convert <.env> <models.json> <vault.json> <cible.dot> <nom>   → ancien format
 
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, dirname, join } from "node:path";
@@ -301,13 +302,22 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     } else if (command === "blank") {
       blank(args[0], args[1], args[2]);
       migrate(args[1], { backup: false }); // une copie sort au format actuel
+    } else if (command === "bots") {
+      // L'empreinte du bot Telegram de chaque fichier (jamais le jeton) : deux dots sur un même bot se gênent.
+      for (const f of args) {
+        let token = "";
+        try {
+          token = String(readVault(f).secrets?.TELEGRAM_TOKEN?.value ?? "");
+        } catch {}
+        console.log(`${f}\t${token ? createHash("sha256").update(token).digest("hex").slice(0, 12) : ""}`);
+      }
     } else if (command === "set") setEnv(args[0], args[1], args.slice(2).join(" "));
     else if (command === "migrate") {
       const changes = migrate(args[0]);
       for (const c of changes) console.log(`  - ${c}`);
     }
     else if (command === "convert") convert(args[0], args[1], args[2], args[3], args[4]);
-    else throw new Error("commandes : extract, secret, new, blank, migrate, set, convert");
+    else throw new Error("commandes : extract, secret, new, blank, migrate, set, bots, convert");
   } catch (error) {
     console.error(error.message);
     process.exit(1);

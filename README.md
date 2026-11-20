@@ -217,6 +217,8 @@ Un dot éteint ne lit plus rien. Pour `/allumer` depuis Telegram, il faut le **v
 
 Un dot créé ou supprimé est pris en compte dans la minute. Pour chaque dot, il ne fait que lire un petit fichier toutes les 10 secondes : quelques millisecondes de CPU par minute.
 
+**Un bot par dot** (@BotFather) : un bot n'a qu'un lecteur. Deux dots sur un même bot se volent les messages, et `/allumer` ne sait pas lequel allumer. `./dot start` et `./dot doctor` le signalent ; le veilleur n'écoute alors ce bot que pour un seul des dots éteints, et le dit en l'allumant. Un `/allumer` de plus de 10 minutes (le veilleur était arrêté) n'allume rien : il te demande de le renvoyer.
+
 ```bash
 ./dot veilleur install     # service de ta session (Linux, systemd) : il démarre avec elle
 ./dot veilleur status

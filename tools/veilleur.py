@@ -28,6 +28,13 @@ STALE_SECONDS = 600  # un /allumer plus vieux n'allume pas le dot
 KNOWN = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "dots" / "known"
 
 
+# Un bot n'a qu'un lecteur. Plusieurs dots sur un même bot (à éviter : ./dot doctor le signale) :
+# un seul fil l'écoute, et dit lesquels le partagent.
+CLAIMS: dict = {}  # jeton → dossier du dot dont le fil écoute ce bot
+SHARERS: dict = {}  # jeton → {dossier: nom} des dots qui l'ont
+LOCK = threading.Lock()
+
+
 def now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
@@ -45,6 +52,7 @@ class Watch(threading.Thread):
         self.stopping = threading.Event()
         self.owner, self.token = 0, ""
         self.config_mtime = None
+        self.shared_logged = False
 
     def log(self, kind: str, **data):
         try:
@@ -63,10 +71,37 @@ class Watch(threading.Thread):
         if mtime != self.config_mtime:
             out = subprocess.run([CLI, str(self.dir), "telegram-config"], capture_output=True, text=True)
             lines = (out.stdout.splitlines() + ["", ""])[:2]
+            self.forget_token()
             self.owner = int(lines[0].strip() or 0) if lines[0].strip().isdigit() else 0
             self.token = lines[1].strip()
             self.config_mtime = mtime
+            if self.token:
+                with LOCK:
+                    SHARERS.setdefault(self.token, {})[self.dir] = self.name_
         return bool(self.owner and self.token)
+
+    def claim(self) -> bool:
+        """Ce fil écoute-t-il le bot (aucun autre dot éteint ne l'écoute déjà) ?"""
+        with LOCK:
+            holder = CLAIMS.get(self.token)
+            if holder in (None, self.dir):
+                CLAIMS[self.token] = self.dir
+                return True
+            return False
+
+    def release(self):
+        with LOCK:
+            if self.token and CLAIMS.get(self.token) == self.dir:
+                del CLAIMS[self.token]
+
+    def forget_token(self):
+        self.release()
+        with LOCK:
+            SHARERS.get(self.token, {}).pop(self.dir, None)
+
+    def others(self) -> list:
+        with LOCK:
+            return sorted(n for d, n in SHARERS.get(self.token, {}).items() if d != self.dir)
 
     def telegram(self, method: str, params: dict, timeout: int = 30):
         req = urllib.request.Request(f"https://api.telegram.org/bot{self.token}/{method}", data=json.dumps(params).encode(), headers={"content-type": "application/json"})
@@ -126,6 +161,15 @@ class Watch(threading.Thread):
 
             if self.running():
                 offset = 0  # le dot lit lui-même ses messages ; on reprendra à sa suite
+                self.release()
+                self.stopping.wait(10)
+                continue
+
+            # Un autre dot éteint, sur le même bot, l'écoute déjà.
+            if not self.claim():
+                if not self.shared_logged:
+                    self.log("watcher.shared_bot", others=self.others())
+                    self.shared_logged = True
                 self.stopping.wait(10)
                 continue
 
@@ -149,7 +193,9 @@ class Watch(threading.Thread):
                 if text.startswith("/allumer") or text.startswith("/start"):
                     # On confirme la lecture avant d'allumer : sinon le dot relirait « /allumer ».
                     self.telegram("getUpdates", {"offset": offset, "timeout": 0})
-                    self.say(f"J'allume {self.name_}…")
+                    others = self.others()
+                    shared = f" (ce bot sert aussi à {', '.join(others)} : un bot par dot, pour choisir lequel tu allumes)" if others else ""
+                    self.say(f"J'allume {self.name_}…{shared}")
                     error = self.dot("start")
                     if error:
                         self.log("watcher.start_failed", error=error[:500])
@@ -159,6 +205,7 @@ class Watch(threading.Thread):
                     self.say(f"{self.name_} est allumé. Je t'écoute.")
                     break
                 self.say(f"{self.name_} est éteint, ton message ne lui a pas été transmis. /allumer pour le relancer.")
+        self.forget_token()
 
 
 def known_dots() -> dict:

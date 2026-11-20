@@ -133,6 +133,29 @@ migrate_file() { # fichier .dot
   echo "$out"
 }
 
+# Les autres dots connus qui ont le même bot Telegram que celui-ci (un bot n'a qu'un lecteur).
+shared_bot() {
+  local -a dirs=() mounts=() files=() hashes=(); local d h i=0 out mine=""
+  while read -r d; do
+    [ -n "$d" ] || continue
+    dirs+=("$d"); mounts+=(-v "$(dotfile_of "$d"):/b/$i.dot:ro"); files+=("/b/$i.dot"); i=$((i + 1))
+  done < <(known_dirs)
+  [ $i -gt 1 ] || return 0
+  out="$(dotfile_tool "${mounts[@]}" "$IMAGE" /opt/dot/dotfile.mjs bots "${files[@]}" 2>/dev/null)" || return 0
+  while IFS=$'\t' read -r _ h; do hashes+=("$h"); done <<< "$out"
+  for i in "${!dirs[@]}"; do [ "${dirs[$i]}" = "$DIR" ] && mine="${hashes[$i]:-}"; done
+  [ -n "$mine" ] || return 0
+  for i in "${!dirs[@]}"; do
+    [ "${dirs[$i]}" != "$DIR" ] && [ "${hashes[$i]:-}" = "$mine" ] && basename "$(dotfile_of "${dirs[$i]}")" .dot
+  done
+  return 0
+}
+bot_warning() {
+  local others; others="$(shared_bot | tr '\n' ' ' | sed 's/ $//')"
+  [ -n "$others" ] && echo "⚠️ même bot Telegram que : $others. Un bot n'a qu'un lecteur : tes messages iront tantôt à l'un, tantôt à l'autre, et /allumer peut allumer le mauvais. Crée un bot par dot (@BotFather) et mets son jeton dans TELEGRAM_TOKEN."
+  return 0
+}
+
 # env et model sont extraits du fichier pour le dot, qui ne voit jamais ce fichier (le vault y est).
 extract() {
   mkdir -p "$RUN"
@@ -336,6 +359,7 @@ DESKTOP
     mkdir -p "$DIR"/{skills,extensions} "$STATE"/{agent,memory,inbox,workspace,browser,logs,channel/in,channel/out,livrables,apps}
     migrate_file "$DOTFILE" || { echo "Le fichier $DOTFILE ne peut pas être utilisé tel quel (voir ci-dessus)." >&2; exit 1; }
     extract || { echo "Le fichier $DOTFILE ne peut pas être utilisé tel quel (voir ci-dessus)." >&2; exit 1; }
+    [ -n "$(setting TELEGRAM_OWNER_ID)" ] && bot_warning >&2
     network "$NET_INTERNAL" --internal
     network "$NET_EXTERNAL"
     start_vault
@@ -469,6 +493,7 @@ DESKTOP
     else echo "❌ $(basename "$DOTFILE") : $err"; fi
     running "$VAULT" && echo "✅ coffre en marche" || echo "❌ coffre arrêté — ./dot @$NAME start"
     if [ -n "$(setting TELEGRAM_OWNER_ID)" ]; then
+      shared="$(bot_warning)"; [ -n "$shared" ] && echo "$shared" || echo "✅ bot Telegram propre à ce dot"
       if systemctl --user is-active "$VEILLEUR_UNIT" >/dev/null 2>&1; then echo "✅ veilleur en marche (allumer/éteindre depuis Telegram)"
       else echo "⚠️ veilleur arrêté — /allumer et /eteindre ne marchent pas depuis Telegram (./dot veilleur install)"; fi
     fi
