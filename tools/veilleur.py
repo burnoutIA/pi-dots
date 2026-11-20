@@ -204,7 +204,7 @@ class Watch(threading.Thread):
                 self.listening = False
                 self.was_running = True
                 self.release()
-                self.stopping.wait(10)
+                self.stopping.wait(3)  # deux petits fichiers lus : on peut regarder souvent
                 continue
 
             # Il tournait, il ne tourne plus (l'app fermée, ./dot stop, une panne) : la personne le sait.
@@ -262,6 +262,9 @@ class Watch(threading.Thread):
 
 
 def is_running(directory: Path, name: str) -> bool:
+    # Un dot qui s'arrête proprement le dit (state/channel/stopped) : vu tout de suite.
+    if (directory / "state" / "channel" / "stopped").exists():
+        return False
     # Le dot écrit un signe de vie toutes les 15 s : le lire ne coûte rien. Le moteur, en cas de doute.
     try:
         alive = json.loads((directory / "state" / "memory" / "state.json").read_text()).get("lastAlive")

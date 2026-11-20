@@ -9,6 +9,7 @@ source /opt/dot/log.sh
 AGENT="$PI_CODING_AGENT_DIR"
 
 mkdir -p "$AGENT/extensions" "$DOT_HOME"/{memory,inbox,workspace,browser,logs,apps}
+rm -f "$DOT_HOME/channel/stopped"  # posé à l'arrêt, pour le veilleur
 dot_log "environment.start"
 
 # Fichiers fournis par le dépôt : remplacés à chaque démarrage (une mise à jour de l'image s'applique).
@@ -101,6 +102,7 @@ if [ "${DOT_INTERFACE:-tui}" = "rpc" ]; then
   hub=$!
   stop() {
     dot_log "environment.stop"
+    touch "$DOT_HOME/channel/stopped"  # le veilleur le voit tout de suite (sans attendre la fin du signe de vie)
     kill -TERM "$hub" 2>/dev/null || true
     wait "$hub" 2>/dev/null || true
     exit 0
@@ -115,6 +117,7 @@ tmux new-session -d -s dot -x 200 -y 50 /opt/dot/run-pi.sh
 
 stop() {
   dot_log "environment.stop"
+  touch "$DOT_HOME/channel/stopped"
   tmux kill-server 2>/dev/null || true
   exit 0
 }
