@@ -10,7 +10,7 @@
 #
 #   ./dot create nom [--dans dossier] [--depuis dot]   créer un dot (par défaut dans dots/)
 #   ./dot copie dot destination [--vierge]           copier un dot (--vierge : sans sa vie, sans Telegram)
-#   ./dot list [--json]      les dots connus, et lesquels tournent
+#   ./dot list [--json]      les dots connus, et lesquels tournent ;  ./dot home : le dossier des dots
 #   ./dot use dot            le dot par défaut ;  ./dot remove dot --yes : le supprimer
 #   ./dot associer           ouvrir les fichiers .dot avec cette application (Linux, à l'installation)
 #   ./dot veilleur install   le veilleur : allumer/éteindre tous les dots depuis Telegram (uninstall, status)
@@ -23,6 +23,8 @@
 #   chat, ask "…", send fichier, livrables, secret, quarantaine, apps, suivre, rpc, attach, shell
 #   doctor, journal, status [--json], logs
 #   migrer                  mettre son fichier .dot au format actuel (fait aussi à chaque démarrage)
+#   set RÉGLAGE valeur      changer un réglage de env (ex. set DOT_INTERFACE rpc), commentaires gardés
+#   deplacer [dossier]      ranger son dossier ailleurs (par défaut : le dossier des dots ; éteint)
 set -euo pipefail
 
 # Terminal d'un éditeur en snap (VS Code, VSCodium) : il remplace XDG_DATA_HOME par un dossier propre
@@ -100,7 +102,7 @@ resolve() { # @nom | chemin → dossier
 # --- Le dot visé ----------------------------------------------------------------------------
 TARGET=""
 if [ -n "${1:-}" ] && { [ "${1#@}" != "$1" ] || [ -d "$1" ] || [ "${1%.dot}" != "$1" ]; }; then TARGET="$1"; shift; fi
-GLOBAL=" create copie list use remove associer build test help veilleur "
+GLOBAL=" create copie list use remove associer build test help veilleur home "
 if [ -z "$TARGET" ] && [[ "$GLOBAL" != *" ${1:-help} "* ]]; then
   if [ -n "${DOT_NAME:-}" ]; then TARGET="@$DOT_NAME"
   elif [ -s "$CURRENT" ]; then TARGET="$(cat "$CURRENT")"
@@ -257,6 +259,7 @@ case "${1:-help}" in
     if [ "${4:-}" = "--vierge" ]; then copy_dot "$src" "$dest" 1; echo "Copie vierge créée : $dest (config, secrets, skills ; sans sa vie ni Telegram)."
     else copy_dot "$src" "$dest" 0; echo "Copie complète créée : $dest (pense à lui donner son propre bot Telegram)."; fi
     ;;
+  home) echo "$DOTS_HOME" ;;
   list)
     if [ "${2:-}" = "--json" ]; then
       first=1; printf '['
@@ -424,6 +427,25 @@ DESKTOP
   shell)
     running "$ID" || { echo "Le dot « $NAME » ne tourne pas." >&2; exit 1; }
     $ENGINE exec -it "$ID" bash
+    ;;
+  set)
+    [ -n "${2:-}" ] && [ $# -ge 3 ] || { echo "Usage : ./dot @$NAME set RÉGLAGE valeur   (un réglage de env ; il compte au prochain démarrage)" >&2; exit 1; }
+    dotfile_tool -v "$DIR:/d" "$IMAGE" /opt/dot/dotfile.mjs set "/d/$NAME.dot" "$2" "${*:3}" || exit 1
+    echo "$2 = ${*:3} dans $(basename "$DOTFILE")$(running "$ID" && echo " : il compte au prochain ./dot @$NAME restart")."
+    ;;
+  deplacer)
+    # Ranger le dossier du dot ailleurs (par défaut : le dossier des dots). Ses conteneurs portent
+    # l'empreinte de son dossier : il doit être éteint.
+    where="${2:-$DOTS_HOME}"
+    running "$ID" || running "$VAULT" && { echo "Éteins-le d'abord : ./dot @$NAME stop" >&2; exit 1; }
+    dest="$(mkdir -p "$where" && cd "$where" && pwd)/$(basename "$DIR")"
+    [ "$dest" = "$DIR" ] && { echo "Il est déjà dans $where."; exit 0; }
+    [ -e "$dest" ] && { echo "$dest existe déjà." >&2; exit 1; }
+    $ENGINE network rm "$NET_INTERNAL" >/dev/null 2>&1 || true
+    if [ "$ENGINE" = podman ]; then podman unshare mv "$DIR" "$dest"; else mv "$DIR" "$dest"; fi
+    forget "$DIR"; remember "$NAME" "$dest"
+    [ "$(cat "$CURRENT" 2>/dev/null || true)" = "$DIR" ] && printf '%s\n' "$dest" > "$CURRENT"
+    echo "Dot « $NAME » déplacé : $dest"
     ;;
   migrer)
     out="$(migrate_file "$DOTFILE")" || exit 1

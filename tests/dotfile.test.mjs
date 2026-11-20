@@ -187,3 +187,17 @@ test("blank : la copie sort au format actuel, sans sauvegarde", () => {
   assert.equal(lib.readVault(join(dir, "vieux-copie.dot")).secrets.MODEL_KEY.value, "sk-abc");
   assert.throws(() => readFileSync(join(dir, ".vieux-copie.dot.avant-migration")));
 });
+
+test("set : un réglage de env changé, son commentaire et le reste gardés ; pas de secret", () => {
+  const f = join(dir, "regle.dot");
+  writeFileSync(f, sample.replace("  DOT_INTERFACE: rpc", "  DOT_INTERFACE: tui   # tui ou rpc"));
+  cli("set", f, "DOT_INTERFACE", "rpc");
+  cli("set", f, "DOT_AUTONOMY", "aucune");
+  const text = readFileSync(f, "utf8");
+  assert.match(text, /DOT_INTERFACE: rpc +# tui ou rpc/);
+  assert.match(text, /# réglages/);
+  assert.equal(lib.read(f).body.toJS().env.DOT_AUTONOMY, "aucune");
+  assert.equal(lib.readVault(f).secrets.MODEL_KEY.value, "sk-abc");
+  assert.throws(() => cli("set", f, "OPENAI_API_KEY", "sk-x"), /ressemble à un secret/);
+  assert.throws(() => cli("set", f, "pas-bon", "x"), /réglage invalide/);
+});

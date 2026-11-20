@@ -19,6 +19,7 @@
 //   node dotfile.mjs new <fichier.dot> <nom> [description]
 //   node dotfile.mjs blank <source.dot> <cible.dot> <nom>   → copie vierge : autre nom, sans Telegram
 //   node dotfile.mjs migrate <fichier.dot>             → au format actuel (voir migrate)
+//   node dotfile.mjs set <fichier.dot> CLE valeur       → un réglage de env (commentaires gardés)
 //   node dotfile.mjs convert <.env> <models.json> <vault.json> <cible.dot> <nom>   → ancien format
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -237,6 +238,21 @@ export function migrate(file, { backup: keep = true } = {}) {
   return changes;
 }
 
+// Un réglage de env, changé sans toucher au reste (commentaires, secrets). Pas de secret dans env.
+export function setEnv(file, key, value) {
+  if (!/^[A-Z][A-Z0-9_]*$/.test(key ?? "")) throw new Error(`réglage invalide : « ${key} » (MAJUSCULES_ET_CHIFFRES)`);
+  if (SECRET_LIKE.test(key)) throw new Error(`${key} ressemble à un secret : le dot verrait env. Un secret va dans vault.`);
+  const text = readFileSync(file, "utf8");
+  const { body } = parse(text);
+  const node = body.getIn(["env", key], true);
+  if (YAML.isScalar(node)) node.value = value; // garde son commentaire en bout de ligne
+  else body.setIn(["env", key], value);
+  const head = /^---\n[\s\S]*?\n---\n/.exec(text)?.[0] ?? "---\n---\n";
+  const out = head + body.toString({ lineWidth: 0 }).replace(/^---\n/, "");
+  parse(out);
+  writeFileSync(file, out);
+}
+
 function saveBackup(file, text) {
   const backup = join(dirname(file), `.${basename(file)}.avant-migration`);
   try {
@@ -285,12 +301,13 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     } else if (command === "blank") {
       blank(args[0], args[1], args[2]);
       migrate(args[1], { backup: false }); // une copie sort au format actuel
-    } else if (command === "migrate") {
+    } else if (command === "set") setEnv(args[0], args[1], args.slice(2).join(" "));
+    else if (command === "migrate") {
       const changes = migrate(args[0]);
       for (const c of changes) console.log(`  - ${c}`);
     }
     else if (command === "convert") convert(args[0], args[1], args[2], args[3], args[4]);
-    else throw new Error("commandes : extract, secret, new, blank, migrate, convert");
+    else throw new Error("commandes : extract, secret, new, blank, migrate, set, convert");
   } catch (error) {
     console.error(error.message);
     process.exit(1);

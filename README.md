@@ -117,6 +117,10 @@ Toutes les commandes d'un dot acceptent, en premier argument :
 |---|---|
 | `./dot build` | construire l'image (commune à tous les dots) |
 | `./dot create`, `copie`, `list`, `use`, `remove` | gérer ses dots |
+| `./dot home` | le dossier où se créent les dots (`dots/` dans ce dépôt, ignoré par git ; `DOTS_HOME` pour en changer) |
+| `./dot deplacer [dossier]` | ranger un dot ailleurs, par défaut dans le dossier des dots (éteint) |
+| `./dot set RÉGLAGE valeur` | changer un réglage de `env` dans son `.dot`, commentaires gardés (ex. `set DOT_AUTONOMY aucune`) |
+| `./dot migrer` | mettre son `.dot` au format actuel ; fait aussi à chaque démarrage et à chaque copie (l'ancien est gardé à côté : `.nom.dot.avant-migration`) |
 | `./dot associer` | ouvrir les fichiers `.dot` d'un double-clic (Linux) |
 | `./dot start` / `./dot stop` | allumer / éteindre le dot et son coffre |
 | `./dot restart` / `./dot reload` | redémarrer ; reconstruire l'image puis redémarrer, après une modification du code (`start`, `status` et `doctor` préviennent quand l'image est plus vieille que le code, ou quand un dot tourne sur une ancienne image) |
