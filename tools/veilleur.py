@@ -211,7 +211,8 @@ def is_running(directory: Path, name: str) -> bool:
     # Le dot écrit un signe de vie toutes les 15 s : le lire ne coûte rien. Le moteur, en cas de doute.
     try:
         alive = json.loads((directory / "state" / "memory" / "state.json").read_text()).get("lastAlive")
-        if alive and time.time() - datetime.fromisoformat(alive.replace("Z", "+00:00")).timestamp() < 60:
+        # 15 s entre deux signes : au-delà de 35, le dot est peut-être tombé ; le moteur le dit.
+        if alive and time.time() - datetime.fromisoformat(alive.replace("Z", "+00:00")).timestamp() < 35:
             return True
     except Exception:
         pass
