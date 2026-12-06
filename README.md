@@ -262,6 +262,8 @@ Un secret sans `app` ne sert qu'aux passerelles (la clé du modèle, le jeton Te
 
 Pour un service qui demande un mot de passe ou une clé, le dot écrit une **app** : un petit serveur MCP qui tourne à part, dans `dot-outils`, et détient lui-même ses secrets. Le dot n'en reçoit que les résultats, par des fonctions précises (`lister_factures`, `lire_mails`…).
 
+**Sans secret, pas d'app** : un outil qui n'en demande aucun (un scraper, un convertisseur) s'installe dans le conteneur du dot, en skill, avec son accès internet ordinaire. Le coffre refuse une app sans secret : elle ne protégerait rien et ne pourrait joindre que les serveurs de son manifeste.
+
 - **Le dot la propose** : il écrit son code et son manifeste (ce qu'elle fait, ses fonctions, ses secrets, les serveurs qu'elle joint), puis demande sa mise en service. Le coffre vérifie qu'elle reste lisible : du code source seulement, `DOT_APP_MAX_CHARS` au plus, des dépendances à versions exactes. Il en garde une copie figée, hors de portée du dot.
 - **Un relecteur l'examine** : le modèle du dot (ou `DOT_REVIEW_MODEL`), dans un contexte neuf et sans aucun outil. Il suit chaque secret dans le code, vérifie que l'app fait ce qu'elle annonce et rien d'autre, et juge ses dépendances : leurs vulnérabilités connues (base publique OSV) et leur provenance (un paquet tout récent ou peu utilisé est suspect). Un avis défavorable arrête tout ; le dot reçoit les raisons.
 - **Tu es prévenu** (Telegram, et `./dot chat`), avec ce que fait l'app et l'avis du relecteur. Le coffre a ajouté dans `vault.secrets` une ligne vide par secret, avec un commentaire qui dit quoi y mettre.

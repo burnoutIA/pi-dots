@@ -48,6 +48,14 @@ test("le manifeste : complet, et au nom du dossier", () => {
   assert.match(checkApp(app({ "app.yaml": MANIFEST.replace('"api.example.com:443"', '"*"') })).reason, /hosts/);
 });
 
+test("sans secret, pas d'app : le dot est renvoyé vers un skill, avec son propre accès internet", () => {
+  for (const manifest of [MANIFEST.replace("secrets:\n  DEMO_KEY: La clé de démonstration\n", ""), MANIFEST.replace("secrets:\n  DEMO_KEY: La clé de démonstration\n", "secrets: {}\n")]) {
+    const r = checkApp(app({ "app.yaml": manifest }));
+    assert.equal(r.ok, false);
+    assert.match(r.reason, /^secrets : aucun\..*en skill/);
+  }
+});
+
 test("sources seulement : ni binaire, ni dépendances installées, ni lien", () => {
   assert.match(checkApp(app({ "outil.so": "x" })).reason, /binaire/);
   assert.match(checkApp(app({ "data.txt": "a\u0000b" })).reason, /binaire/);

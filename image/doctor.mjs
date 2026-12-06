@@ -162,6 +162,8 @@ try {
 const PROBLEMS = { "loop.suspect": "boucles", "run.capped": "runs arrêtés au plafond de jetons", "todo.stuck": "todos bloqués", "model.down": "pannes du modèle", "pi.exit": "arrêts de pi", "net.denied": "refus du coffre", "heartbeat.error": "erreurs du battement", "notify.blocked": "messages bloqués", "telegram.conflict": "conflits Telegram (un autre programme lit le bot)", "oauth.error": "jetons non renouvelés", "injection.suspect": "contenus suspects (injection possible)", "injection.detector": "détecteur d'injection indisponible", "injection.held": "changements du dot mis de côté (session exposée)", "injection.signal": "sessions exposées non signalées au coffre", "injection.reverted": "changements retirés par le coffre (session exposée)", "injection.guard": "erreurs du gardien du coffre", "injection.apply.failed": "changements acceptés qui ont échoué", "app.failed": "apps qui ne démarrent pas", "app.exit": "apps arrêtées d'elles-mêmes", "app.secret.denied": "secrets refusés à une app", "outils.vault": "dot-outils sans coffre", "app.cve": "vulnérabilités publiées dans une app" };
 const since = Date.now() - DAYS * 24 * 3600_000;
 const counts = {};
+// Les derniers refus du coffre, avec leur raison : un 403 sur le tunnel ne la dit pas au dot.
+const denied = new Map();
 try {
   for (const f of readdirSync(join(HOME, "logs")).filter((f) => f.endsWith(".jsonl")).sort().slice(-(DAYS + 1))) {
     for (const line of readFileSync(join(HOME, "logs", f), "utf8").split("\n")) {
@@ -169,6 +171,11 @@ try {
       try {
         const e = JSON.parse(line);
         if (PROBLEMS[e.type] && new Date(e.t).getTime() >= since) counts[e.type] = (counts[e.type] ?? 0) + 1;
+        if (e.type === "net.denied" && new Date(e.t).getTime() >= since) {
+          const key = `${e.host ?? e.route ?? String(e.url ?? "?").replace(/\?.*/, "")} : ${e.error ?? ""}`;
+          denied.delete(key); // le plus récent en dernier
+          denied.set(key, e.t);
+        }
         if (e.type === "run.end" && !e.ok && !e.modelUnavailable && new Date(e.t).getTime() >= since) counts["run.failed"] = (counts["run.failed"] ?? 0) + 1;
       } catch {}
     }
@@ -177,6 +184,7 @@ try {
 const summary = Object.entries(counts).map(([k, n]) => `${n} ${PROBLEMS[k] ?? "runs en échec"}`);
 const period = DAYS === 1 ? "dernières 24 h" : `${DAYS} derniers jours`;
 summary.length ? warn(`journal, ${period}`, summary.join(" · ")) : ok(`journal, ${period}`, "aucun problème");
+for (const [what, t] of [...denied].slice(-5)) warn("refusé par le coffre", `${new Date(t).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })} · ${what.slice(0, 300)}`);
 
 // --- Sortie ---
 for (const [icon, what, detail] of results) console.log(`${icon} ${what}${detail ? ` — ${detail}` : ""}`);

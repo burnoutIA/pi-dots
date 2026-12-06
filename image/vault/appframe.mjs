@@ -53,6 +53,10 @@ export function readManifest(dir, expectedName) {
     if (!SECRET.test(s)) return fail(`secrets : nom invalide « ${s} » (MAJUSCULES_ET_CHIFFRES)`);
     if (!String(d ?? "").trim()) return fail(`secrets.${s} : ce qu'il faut y mettre, pour la personne`);
   }
+  // Une app sert à utiliser un secret sans le voir. Sans secret, elle n'apporte aucune protection et
+  // bride le dot (seulement les serveurs de son manifeste) : l'outil s'installe chez lui.
+  if (!Object.keys(secrets).length)
+    return fail("secrets : aucun. Une app ne sert qu'à utiliser un secret sans le voir : sans secret, installe l'outil chez toi, en skill (son SKILL.md et ses scripts, ses dépendances dans /dot/workspace). Il aura ton accès internet, sans liste de serveurs ni relecture");
   const hosts = m.hosts ?? [];
   if (!Array.isArray(hosts)) return fail("hosts : la liste des serveurs que l'app a le droit de joindre");
   for (const h of hosts) if (!HOST.test(String(h).toLowerCase())) return fail(`hosts : « ${h} » (ex. api.example.com, *.example.com, imap.example.com:993)`);

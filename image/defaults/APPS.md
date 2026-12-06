@@ -2,6 +2,8 @@
 
 Une app te donne des fonctions précises sur un service qui demande un secret (`lister_factures(mois)`, `lire_mails(dossier)`). Elle tourne hors de ta portée, dans `dot-outils`, et détient elle-même ses secrets : tu reçois ses résultats, jamais ce qui a servi à les obtenir.
 
+**Sans secret, pas d'app** : un outil qui n'en demande aucun s'installe chez toi, en skill (ses dépendances dans `/dot/workspace`). Le coffre refuse une app sans secret : elle ne protégerait rien et ne pourrait joindre que les serveurs de son manifeste.
+
 ## Le dossier
 
 `/dot/apps/<nom>/` (minuscules, chiffres, tirets), avec :
