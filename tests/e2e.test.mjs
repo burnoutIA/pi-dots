@@ -75,6 +75,7 @@ async function startDot(dotModel) {
       DOT_PROVIDER: "fake",
       DOT_MODEL: dotModel,
       DOT_TICK_MS: "500",
+      DOT_QUIET_MINUTES: "0", // pas d'attente de calme après un échange : le test enchaîne message et run
       DOT_REVIEW_DAYS: "0",
       DOT_MAX_RUNS: "1",
       DOT_RUN_TOKENS: "1000",

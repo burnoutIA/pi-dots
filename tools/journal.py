@@ -7,6 +7,8 @@
   ./dot journal -f               suivre en direct
   ./dot journal --runs           un run par ligne : début, fin, durée, résultat
   ./dot journal --reseau         avec chaque sortie réseau du dot (vue par le coffre)
+  ./dot journal --outils         chaque appel d'outil, d'après le registre du coffre (.journal/,
+                                 hors de portée du dot : il ne peut ni le modifier ni l'effacer)
 """
 
 import json
@@ -16,7 +18,10 @@ import time
 from datetime import date, datetime
 from pathlib import Path
 
-LOGS = Path(os.environ.get("DOT_STATE") or Path(__file__).resolve().parent.parent / "state") / "logs"
+STATE = Path(os.environ.get("DOT_STATE") or Path(__file__).resolve().parent.parent / "state")
+LOGS = STATE / "logs"
+# Le registre du coffre : à la racine du dossier du dot, à côté de state/ (que le dot, lui, peut réécrire).
+REGISTRY = STATE.parent / ".journal"
 PROBLEMS = {"telegram.conflict", "notify.blocked", "model.down", "model.up", "loop.suspect", "run.capped", "todo.stuck", "heartbeat.error", "pi.exit", "schedule.skipped", "net.denied", "net.error", "oauth.error", "injection.suspect", "injection.detector", "injection.held", "injection.held.lost", "injection.signal", "injection.reverted", "injection.guard", "injection.apply.failed", "app.refused", "app.failed", "app.exit", "app.secret.denied", "outils.vault", "app.cve", "app.review.error"}
 
 
@@ -217,6 +222,34 @@ def describe(e) -> str:
     return labels.get(t, f"{t} {json.dumps({k: v for k, v in e.items() if k not in ('t', 'type', 'role', 'pid')}, ensure_ascii=False)}")
 
 
+# Le registre : les appels d'outils. Chaque processus numérote ses déclarations : un numéro absent
+# est une déclaration perdue (coffre injoignable, ou effacée côté dot avant l'envoi).
+SEEN = {}
+
+
+def describe_tool(e) -> str:
+    t = e["type"]
+    if e.get("seq") is not None:
+        SEEN.setdefault((e.get("role"), e.get("pid")), set()).add(e["seq"])
+    who = "conv" if e.get("role") == "conversation" else "run "
+    nested = " ↳" if e.get("parent") else ""
+    if t == "tool.call":
+        return f"{who}{nested} {e.get('tool')} {short(e.get('input'), 160)}"
+    if t == "tool.result" and e.get("error"):
+        return f"{who}{nested}   ✖ {e.get('tool')} en erreur ({duration(round((e.get('ms') or 0) / 1000))})"
+    if t == "tool.suspect":
+        what = "EXPOSE LA SESSION" if e.get("exposes") else "averti"
+        return f"{who}{nested}   ⚠ résultat suspect ({e.get('level')}, {e.get('score')}) : {what}"
+    return ""
+
+
+def gaps():
+    for (role, pid), seen in sorted(SEEN.items(), key=lambda kv: str(kv[0])):
+        missing = max(seen) - len(seen) - (min(seen) - 1)
+        if missing > 0:
+            print(f"⚠ {role} (processus {pid}) : {missing} déclaration(s) manquante(s) entre les n° {min(seen)} et {max(seen)}")
+
+
 def read(path: Path):
     if not path.exists():
         return
@@ -229,6 +262,14 @@ def read(path: Path):
 
 
 def show(e, problems_only: bool):
+    if TOOLS:
+        if e["type"] == "net.out" and NETWORK:
+            print(f"{hour(e['t'])}  {describe(e)}")
+        elif e["type"].startswith("tool."):
+            text = describe_tool(e)
+            if text and not (problems_only and e["type"] == "tool.call"):
+                print(f"{hour(e['t'])}  {text}")
+        return
     if problems_only and not is_problem(e):
         return
     if e["type"] == "net.out" and not NETWORK:
@@ -256,9 +297,13 @@ def runs(path: Path):
 
 
 NETWORK = "--reseau" in sys.argv
+TOOLS = "--outils" in sys.argv
 
 
 def main(args):
+    global LOGS
+    if TOOLS:
+        LOGS = REGISTRY
     day = next((a for a in args if not a.startswith("-")), date.today().isoformat())
     path = LOGS / f"{day}.jsonl"
     problems_only = "-p" in args or "--problemes" in args
@@ -270,6 +315,8 @@ def main(args):
         return
     for e in read(path):
         show(e, problems_only)
+    if TOOLS:
+        gaps()
     if "-f" in args:
         position = path.stat().st_size if path.exists() else 0
         while True:

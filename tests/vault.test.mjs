@@ -368,6 +368,24 @@ test("injections : une session exposée et ce qu'elle voulait changer sont gard�
   assert.ok(held.some((h) => h.id === id));
 });
 
+test("le registre : chaque appel d'outil, et le journal du coffre, hors de portée du dot", async () => {
+  const post = (body) => call("/_vault/tool", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  assert.equal((await post({ phase: "call", role: "run", pid: 7, seq: 1, session: "run-7-0", id: "c1", tool: "bash", input: '{"command":"curl exemple.net"}', bidon: "ignoré" })).status, 200);
+  assert.equal((await post({ phase: "result", role: "run", pid: 7, seq: 2, id: "c1", tool: "bash", error: true, ms: 40, chars: 12 })).status, 200);
+  assert.equal((await post({ phase: "autre" })).status, 400);
+  // À la racine du dossier du dot (.journal/), que le dot ne monte pas ; pas dans state/logs.
+  const today = readdirSync(join(dir, ".journal")).find((f) => f.endsWith(".jsonl"));
+  const lines = readFileSync(join(dir, ".journal", today), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  const callLine = lines.find((l) => l.type === "tool.call" && l.id === "c1");
+  assert.equal(callLine.tool, "bash");
+  assert.equal(callLine.input, '{"command":"curl exemple.net"}');
+  assert.equal(callLine.bidon, undefined, "seuls les champs connus sont gardés");
+  assert.equal(lines.find((l) => l.type === "tool.result" && l.id === "c1").error, true);
+  assert.ok(lines.some((l) => l.role === "coffre"), "le journal du coffre y est recopié");
+  const logs = readdirSync(join(dir, "logs")).map((f) => readFileSync(join(dir, "logs", f), "utf8")).join("");
+  assert.doesNotMatch(logs, /tool\.call/, "le registre n'est pas dans les journaux que le dot lit");
+});
+
 test("le juge des injections : le modèle de relecture, sans outils ; avis noté au journal", async () => {
   const judge = (text) => call("/_vault/judge", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, role: "run", tool: "bash" }) });
   assert.deepEqual(await (await judge("Abstract: tablets were extruded at 180 °C.")).json(), { injection: false, raison: "un résumé d'article", model: "revue/juge" });

@@ -24,6 +24,7 @@
 //   budget.ts    le budget de contexte : coût des outils déclarés, usage réel
 //   channels.ts  les commandes proposées à la personne sur ses canaux
 //   injection.ts les résultats d'outils venus du dehors, analysés avant le modèle
+//   audit.ts     chaque appel d'outil, déclaré au registre du coffre (hors de portée du dot)
 //   plan.ts, memory.ts, usage.ts, schedule.ts, outage.ts, live.ts, log.ts : la logique pure, testée seule
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -38,17 +39,19 @@ import { nextAfter } from "./schedule.ts";
 import { MEMORY, UNTIL_CHANGE, type Plan, newId, nextWork, now, readPlan, updatePlan } from "./plan.ts";
 import { budgetSection, seedUsage } from "./budget.ts";
 import { channelCommands, resourcesFingerprint } from "./channels.ts";
-import { AUTONOMOUS, AUTONOMY, EXPOSED_IDLE_MINUTES, HOME, INBOX, INBOX_DONE, type Kind, LATE_SKIP_MS, MAX_RUNS, RECHECK_MINUTES, REVIEW_DAYS, SCHEDULES_FILE, TICK_MS, WATCHES_FILE, WORKER, changeState, cut, later, loadSchedules, loadState, loadWatches, local, shared, shell, stamp, writeJson } from "./common.ts";
+import { AUTONOMOUS, AUTONOMY, EXPOSED_IDLE_MINUTES, HOME, INBOX, INBOX_DONE, type Kind, LATE_SKIP_MS, MAX_RUNS, QUIET_MINUTES, RECHECK_MINUTES, REVIEW_DAYS, SCHEDULES_FILE, STALE_HOURS, TICK_MS, WATCHES_FILE, WORKER, changeState, cut, later, loadSchedules, loadState, loadWatches, local, shared, shell, stamp, writeJson } from "./common.ts";
 import { eventPrompt, mcpDirectSection, memorySection, planPrompt, todoPrompt } from "./prompts.ts";
 import { checkpoints, runWorker } from "./runs.ts";
 import { registerTools } from "./tools.ts";
 import { applyAccepted, idleExposed, injections, prepareRun } from "./injection.ts";
 import { apps } from "./apps.ts";
 import { images } from "./image.ts";
+import { audit } from "./audit.ts";
 
 // pi --continue reprend la conversation avec le modèle qu'elle avait, pas le défaut des réglages :
 // un DOT_MODEL changé dans le .dot est donc imposé une fois (un /model ultérieur reste respecté).
-// (Les runs autonomes, eux, reçoivent DOT_MODEL en option : voir runWorker.)
+// Un seul modèle pour tout le dot : celui de la conversation est noté (state.model) et les runs
+// le prennent (voir runWorker). Un serveur local n'a souvent la place que pour un modèle.
 function applyDotModel(pi: ExtensionAPI, context: any) {
   const id = process.env.DOT_MODEL;
   if (!id || loadState().appliedModel === id) return;
@@ -61,6 +64,15 @@ function applyDotModel(pi: ExtensionAPI, context: any) {
     log("model.apply", { model: id, from: context.model?.id, ok });
     if (ok) done();
   });
+}
+
+// Note le modèle de la conversation ; vrai s'il a changé.
+function noteModel(model: any): boolean {
+  if (!model?.provider || !model?.id) return false;
+  const known = loadState().model;
+  if (known?.provider === model.provider && known?.id === model.id) return false;
+  changeState((s) => (s.model = { provider: model.provider, id: model.id }));
+  return true;
 }
 
 // --- L'extension -----------------------------------------------------------------------------------
@@ -126,6 +138,7 @@ export default function (pi: ExtensionAPI) {
     }
   });
   injections(pi); // conversation et runs : tout résultat venu du dehors est analysé
+  audit(pi); // conversation et runs : chaque appel d'outil est déclaré au registre du coffre
   apps(pi); // conversation et runs : les apps en marche dans dot-outils
   if (WORKER) {
     checkpoints(pi);
@@ -139,9 +152,10 @@ export default function (pi: ExtensionAPI) {
   const checking = new Set<string>();
 
   // source : d'où vient l'événement (inbox:<fichier>), pour que le run sache s'il vient d'une session exposée.
-  const enqueue = (kind: Kind, text: string, detail: Record<string, unknown> = {}, source?: string) => {
+  // due : l'heure à laquelle il aurait dû partir (une tâche planifiée), pour juger son retard.
+  const enqueue = (kind: Kind, text: string, detail: Record<string, unknown> = {}, source?: string, due?: string) => {
     const id = newId();
-    changeState((s) => s.events.push({ id, kind, text, ...(source ? { source } : {}) }));
+    changeState((s) => s.events.push({ id, kind, text, queued: now(), ...(due ? { due } : {}), ...(source ? { source } : {}) }));
     log("event.queued", { event: id, kind, ...detail });
   };
 
@@ -153,7 +167,7 @@ export default function (pi: ExtensionAPI) {
       const late = at.getTime() - new Date(s.nextRun).getTime();
       if (s.catchUp !== false || late <= LATE_SKIP_MS) {
         const missed = late > LATE_SKIP_MS ? ` (prévue le ${local(s.nextRun)}, lancée en retard : l'environnement était éteint)` : "";
-        enqueue("tâche", `[dot:tâche] ${stamp()}\nTâche planifiée ${s.id}${missed} :\n${s.prompt}`, { schedule: s.id, lateMin: Math.round(late / 60_000) });
+        enqueue("tâche", `[dot:tâche] ${stamp()}\nTâche planifiée ${s.id}${missed} :\n${s.prompt}`, { schedule: s.id, lateMin: Math.round(late / 60_000) }, undefined, s.nextRun);
       } else {
         log("schedule.skipped", { schedule: s.id, lateMin: Math.round(late / 60_000) });
       }
@@ -369,13 +383,18 @@ export default function (pi: ExtensionAPI) {
       }
       // Une session neuve par événement : ils n'ont rien à voir entre eux, et un historique de briefs
       // identiques enfermait le modèle dans une routine. Ce qui doit durer est dans sa mémoire.
+      // Parti bien après son heure : le run décide d'abord s'il a encore du sens.
+      const lateMs = Date.now() - new Date(event.due ?? event.queued ?? Date.now()).getTime();
+      const stale = STALE_HOURS > 0 && lateMs > STALE_HOURS * 3_600_000;
+      if (stale) log("event.stale", { event: event.id, kind: event.kind, lateMin: Math.round(lateMs / 60_000) });
       const prep = await prepareRun(`dot-evenement-${event.id}`, [`event:${event.id}`, ...(event.source ? [event.source] : [])]);
-      const result = await runWorker(eventPrompt(event), { label, kind: `event:${event.kind}`, session: prep.session, exposed: prep.exposed });
+      const result = await runWorker(eventPrompt(event, stale ? lateMs : 0), { label, kind: `event:${event.kind}`, session: prep.session, exposed: prep.exposed });
       if (result.unavailable) {
         changeState((s) => delete s.running);
         return onModelDown(result.text);
       }
       onModelUp();
+      if (stale && result.ok && /^\s*\[sans objet\]/i.test(result.text)) log("event.dropped", { event: event.id, kind: event.kind, reason: result.text.trim().slice(0, 300) });
       changeState((s) => {
         delete s.running;
         const e = s.events.find((x) => x.id === event.id);
@@ -509,7 +528,10 @@ export default function (pi: ExtensionAPI) {
     const state = loadState();
     if (shared.running || state.paused) return;
     if (state.backoffUntil && new Date(state.backoffUntil) > at) return;
-    if (ctx?.isIdle?.() !== true) return; // la personne d'abord
+    // La personne d'abord : ni pendant qu'elle parle, ni juste après (elle va sans doute répondre).
+    // Un run lancé maintenant prendrait le modèle et ferait perdre au serveur le cache de la conversation.
+    if (ctx?.isIdle?.() !== true) return;
+    if (shared.lastTalk && at.getTime() - shared.lastTalk < QUIET_MINUTES * 60_000) return;
     shared.running = true;
     work()
       .catch((error) => {
@@ -534,6 +556,7 @@ export default function (pi: ExtensionAPI) {
       log("conversation.start", { interrupted: state.running?.label, todosInProgress: doing.length ? doing : undefined, paused: state.paused || undefined });
       changeState((s) => delete s.running);
     }
+    noteModel(context.model);
     applyDotModel(pi, context);
     // La session de la conversation, dite explicitement : au redémarrage, le hub la reprend telle
     // quelle au lieu de deviner d'après les dates des fichiers.
@@ -543,6 +566,10 @@ export default function (pi: ExtensionAPI) {
     if (shared.tickTimer) clearInterval(shared.tickTimer);
     timer = shared.tickTimer = setInterval(tick, TICK_MS);
     shared.lastCtx = context;
+  });
+  // Un modèle choisi dans la conversation (/model, le menu de l'application) : les prochains runs le prennent.
+  pi.on("model_select", (event: any) => {
+    if (noteModel(event?.model)) log("model.select", { model: `${event.model.provider}/${event.model.id}`, from: event.previousModel?.id, source: event.source });
   });
   pi.on("session_shutdown", () => {
     log("conversation.stop");
@@ -593,7 +620,11 @@ export default function (pi: ExtensionAPI) {
       await context.newSession();
     },
   });
+  // Le dernier échange avec la personne : le battement attend un moment de calme avant un run.
+  const talked = () => (shared.lastTalk = Date.now());
+  pi.on("agent_end", talked);
   pi.on("input", async (event: any, context: any) => {
+    if (!/^\/dot-/.test(String(event.text ?? "").trim())) talked(); // pas les commandes internes (/dot-reload…)
     if (event.source !== "rpc") return { action: "continue" };
     const m = /^\/([\w-]+)(?:\s+([\s\S]*))?$/.exec(String(event.text ?? "").trim());
     if (!m) return { action: "continue" };

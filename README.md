@@ -55,7 +55,7 @@ vault:
 - **Le dot ne voit jamais ce fichier.** Au démarrage, l'application en extrait seulement `env`, `model` et `prompt` pour lui. Seul le coffre lit le nœud `vault`, et il y ajoute les secrets que tu lui donnes **en gardant tes commentaires**.
 - **Le modèle passe par le coffre** : le dot ne reçoit ni l'adresse du serveur ni la clé. Il appelle `http://dot-vault:8080/model/<provider>/…`, et le coffre envoie l'appel au serveur de `baseUrl` en y ajoutant la clé. L'ancienne forme (`baseUrl: http://dot-vault:8080/http/<serveur>/…`) marche toujours.
 - **Garde-fou** : `./dot start` refuse un réglage de `env` qui ressemble à un secret (`…_API_KEY`, `…TOKEN`…), ainsi qu'une clé en clair dans `model`.
-- **Les modèles** : au démarrage, le dot demande à chaque provider compatible OpenAI la liste de ses modèles (`GET <baseUrl>/models`, par le coffre) et ajoute ceux qui ne sont pas déclarés. Le modèle par défaut reste `DOT_MODEL` ; les autres se choisissent ensuite (`/model`, ou le menu de l'application). Un modèle déclaré dans `models` garde son réglage. `discover: false` sur un provider garde sa liste telle quelle (utile chez un fournisseur qui liste des centaines de modèles).
+- **Les modèles** : au démarrage, le dot demande à chaque provider compatible OpenAI la liste de ses modèles (`GET <baseUrl>/models`, par le coffre) et ajoute ceux qui ne sont pas déclarés. Le modèle par défaut reste `DOT_MODEL` ; les autres se choisissent ensuite (`/model`, ou le menu de l'application). Le dot n'a qu'un modèle à la fois : celui que tu choisis dans la conversation vaut aussi pour son travail autonome, dès le run suivant (un run déjà parti finit sur l'ancien). Un `DOT_MODEL` changé dans le .dot l'emporte au redémarrage. Un modèle déclaré dans `models` garde son réglage. `discover: false` sur un provider garde sa liste telle quelle (utile chez un fournisseur qui liste des centaines de modèles).
 - **Le fichier contient tes secrets en clair** : il est créé lisible par toi seul. Garde-le comme un trousseau de clés.
 
 **Ouvrir un `.dot` d'un double-clic** : `./dot associer` (Linux), à faire une fois à l'installation, associe les fichiers `.dot` à l'application. Un double-clic **lance toujours le dot**, puis fait ce que dit `onclic` : `chat` ouvre la conversation dans un terminal, `none` ne fait rien de plus (une autre application, par exemple, prend la main).
@@ -154,6 +154,8 @@ Valeurs par défaut entre parenthèses :
 | `DOT_MEMORY`, `DOT_CPUS`, `DOT_PIDS` | plafonds du conteneur (8g, 4, 2048) |
 | `DOT_RECHECK_MINUTES` | en autonomie `libre`, un objectif dont le plan n'a rien changé n'est réexaminé qu'après ce délai (60) |
 | `DOT_RUN_MINUTES` | durée maximale d'un run de travail (30) |
+| `DOT_QUIET_MINUTES` | après un échange avec toi, le dot attend ce délai sans message avant de lancer un run (3) |
+| `DOT_STALE_HOURS` | un événement qui part avec plus de ce retard (une tâche manquée pendant un arrêt…) commence par décider s'il a encore du sens (6 ; 0 : jamais) |
 | `DOT_APP_MAX_CHARS` | taille maximale du code d'une app, en caractères (50000) |
 | `DOT_REVIEW_PROVIDER`, `DOT_REVIEW_MODEL` | le modèle qui relit les apps avant leur mise en service (par défaut, celui du dot) |
 | `DOT_INJECTION_WARN_SCORE` | le score du détecteur à partir duquel le dot est averti qu'un contenu est suspect (0.9) |
@@ -298,9 +300,9 @@ Toutes les 15 s, un battement lit le plan **sans passer par le modèle**. Il ne 
 | Objectif atteint, todos en attente de toi, rien de prévu | rien : le modèle n'est pas sollicité |
 
 - **Sessions** : chaque run est un pi lancé à part, dans la session de son objectif ; un événement (tâche, veille, boîte, revue) a une session neuve, effacée après 14 jours : il ne s'enferme pas dans la routine des runs précédents, ce qui doit durer est dans la mémoire du dot. Ta conversation avec le dot reste séparée et ne reçoit qu'un court compte-rendu par run.
-- **File** : un seul run à la fois, et seulement quand la conversation est inactive. Tes messages passent d'abord.
-- **Accès au modèle** : le coffre voit passer tous les appels au modèle et les fait passer un par un (`DOT_MODEL_SLOTS`), la conversation avant les runs. Juste après un appel de la conversation, un run attend quelques secondes : il ne s'intercale pas au milieu de ton tour. Un serveur local ne sert bien qu'un contexte à la fois ; deux appels en parallèle se disputent son cache et ralentissent tout. pi étiquette ses appels (en-tête `x-dot-role`, retiré par le coffre) ; la file vaut pour un dot, et c'est au serveur de modèles de départager plusieurs dots.
-- **Reprise** : un todo coupé par un arrêt est repris au démarrage ; une tâche planifiée échue pendant un arrêt est lancée au démarrage.
+- **File** : un seul run à la fois, et seulement quand la conversation est calme : pas de nouveau run dans les `DOT_QUIET_MINUTES` qui suivent ton dernier message ou la dernière réponse du dot. Tes messages passent d'abord.
+- **Accès au modèle** : le coffre voit passer tous les appels au modèle et les fait passer un par un (`DOT_MODEL_SLOTS`), la conversation avant les runs. Après un appel de la conversation, elle garde le modèle 3 minutes : un run déjà parti attend, au lieu de s'intercaler au milieu de ton tour ou entre ta question et ta réponse suivante. Sinon, le serveur perdrait le cache de la conversation, et ton message suivant lui ferait relire tout le contexte (souvent plus d'une minute sur un modèle local). Un serveur local ne sert bien qu'un contexte à la fois ; deux appels en parallèle se disputent son cache et ralentissent tout. pi étiquette ses appels (en-tête `x-dot-role`, retiré par le coffre) ; la file vaut pour un dot, et c'est au serveur de modèles de départager plusieurs dots.
+- **Reprise** : un todo coupé par un arrêt est repris au démarrage ; une tâche planifiée échue pendant un arrêt est lancée au démarrage. Partie avec plus de `DOT_STALE_HOURS` de retard (le rappel d'un jour précis, une semaine après), elle commence par une décision : si elle n'a plus de sens, le dot ne la fait pas, le note dans son compte-rendu (« [sans objet] … ») et te propose au besoin une version adaptée.
 - **Au démarrage** : une tâche planifiée ou une veille peut aussi partir à chaque démarrage du dot (« fais-moi le brief de la journée à 7 h et au démarrage »), ou seulement à ce moment-là. Une tâche manquée pendant l'arrêt et aussi « au démarrage » ne tourne qu'une fois ; une veille « au démarrage » est vérifiée tout de suite. Ni un rechargement, ni `/new` ne les relancent.
 - **Garde-fous** :
   - un todo non terminé après `DOT_MAX_RUNS` runs passe en attente, et le dot te demande de l'aide ;
@@ -334,6 +336,7 @@ Le dot tient un journal technique horodaté, avec un fichier par jour dans `stat
 ./dot journal -f            # en direct
 ./dot journal --runs        # un run par ligne : début, fin, durée, résultat
 ./dot journal --reseau      # avec chaque sortie réseau vue par le coffre
+./dot journal --outils      # chaque appel d'outil, d'après le registre du coffre
 ```
 
 Ce qui est noté :
@@ -341,6 +344,12 @@ Ce qui est noté :
 - **les problèmes** : boucles (arrêtées), todos bloqués, runs coupés ou tués faute de mémoire, pannes et retours du modèle, messages bloqués, conflits Telegram (un autre programme qui lit le même bot), contenus suspects (injection possible) ;
 - **la vie du dot** : démarrages et arrêts (dont à distance ⏻), plan, événements, `notify`, mémoire, choix de budget ;
 - **le coffre** : demandes de secrets, refus et erreurs, lectures de mails, et chaque sortie réseau avec `--reseau`.
+
+**Le registre du coffre** (`.journal/`, à la racine du dossier du dot) : le dot peut réécrire `state/logs/`, qui est chez lui. Le registre, lui, est hors de sa portée : seul le coffre y écrit. On y trouve :
+- **chaque appel d'outil**, de la conversation et des runs : l'heure, l'outil et ses arguments (pour `bash`, la commande ; pour un fichier écrit, son chemin et sa taille), puis s'il a échoué, et si son résultat a été jugé suspect. `./dot journal --outils` les affiche ;
+- **le journal du coffre**, recopié : sorties réseau, secrets, apps, injections.
+
+L'extension du dot numérote ses déclarations : une déclaration perdue (coffre injoignable) laisse un trou que `--outils` signale. Ce que le registre ne dit pas : ce qu'une commande `bash` a fait en chemin (un script, un programme lancé) ; les sorties réseau du même moment le complètent. Il est gardé 90 jours.
 
 ## Diagnostic
 

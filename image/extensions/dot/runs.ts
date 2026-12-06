@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { describeCall, writeLive } from "./live.ts";
 import { log } from "./log.ts";
 import { modelUnavailable } from "./outage.ts";
-import { CHECKPOINT_TURNS, FAIL_STREAK, LIVE_FILE, LOOP_REPEATS, RUN_MINUTES, RUN_TOKENS, WORKSPACE } from "./common.ts";
+import { CHECKPOINT_TURNS, FAIL_STREAK, LIVE_FILE, LOOP_REPEATS, RUN_MINUTES, RUN_TOKENS, WORKSPACE, loadState } from "./common.ts";
 
 // --- Un run de travail : un pi à part, dans la session donnée ------------------------------------
 
@@ -25,8 +25,12 @@ export function runWorker(prompt: string, info: RunInfo): Promise<RunResult> {
     const live: any = { status: "running", label: info.label, kind: info.kind, started: new Date(started).toISOString(), turns: 0, tokens: 0, steps: [] };
     writeLive(LIVE_FILE, live);
     const extensions = (process.env.DOT_PI_EXTENSIONS ?? "").trim().split(/\s+/).filter(Boolean);
-    // La session nommée garde son ancien modèle : celui du .dot est passé explicitement.
-    const model = [...(process.env.DOT_PROVIDER ? ["--provider", process.env.DOT_PROVIDER] : []), ...(process.env.DOT_MODEL ? ["--model", process.env.DOT_MODEL] : [])];
+    // La session nommée garde son ancien modèle : on passe explicitement celui de la conversation
+    // (un seul modèle pour tout le dot), à défaut celui du .dot.
+    const chosen = loadState().model;
+    const provider = chosen?.provider ?? process.env.DOT_PROVIDER;
+    const id = chosen?.id ?? process.env.DOT_MODEL;
+    const model = [...(provider ? ["--provider", provider] : []), ...(id ? ["--model", id] : [])];
     const child = spawn("pi", [...extensions, ...model, "-p", "--mode", "json", "--session-id", info.session, "--", prompt], {
       cwd: WORKSPACE,
       env: { ...process.env, DOT_ROLE: "worker", DOT_OBJECTIVE: info.objective ?? "", DOT_SESSION: info.session, DOT_EXPOSED: info.exposed ?? "" },

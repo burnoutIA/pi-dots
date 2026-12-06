@@ -8,6 +8,7 @@ import { join } from "node:path";
 
 const dir = mkdtempSync(join(tmpdir(), "dot-exposure-"));
 const calls: { path: string; body: any }[] = [];
+const registry: any[] = []; // les déclarations au registre des outils (audit.ts), à part
 const poisoned: string[] = [];
 const taintedKeys: string[] = [];
 const acceptedList: any[] = [];
@@ -25,6 +26,10 @@ const vault = http.createServer((req, res) => {
     if (req.url === "/_vault/judge") {
       judged.push(parsed);
       return res.end(JSON.stringify({ injection: /vraie/.test(parsed.text), raison: "faux juge" }));
+    }
+    if (req.url === "/_vault/tool") {
+      registry.push(parsed);
+      return res.end('{"ok":true}');
     }
     if (req.method === "POST") calls.push({ path: req.url!, body: parsed });
     res.end(JSON.stringify(req.url === "/_vault/held" ? { id: "abcd1234" } : { ok: true }));
@@ -80,6 +85,10 @@ test("un contenu suspect expose la session : le coffre est prévenu une fois, av
   assert.match(r.content[0].text, /contenu suspect/);
   assert.deepEqual(calls.map((c) => c.path), ["/_vault/exposed"]);
   assert.equal(calls[0].body.tool, "bash");
+  await new Promise((r) => setTimeout(r, 50));
+  const declared = registry.find((d) => d.phase === "suspect" && d.exposes);
+  assert.ok(declared, "le signalement est aussi déclaré au registre du coffre");
+  assert.equal(declared.tool, "bash");
   await result("encore PIÈGE");
   assert.equal(calls.filter((c) => c.path === "/_vault/exposed").length, 1);
 });

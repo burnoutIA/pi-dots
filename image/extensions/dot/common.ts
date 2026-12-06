@@ -42,10 +42,23 @@ export const FAIL_STREAK = num("DOT_FAIL_STREAK", 4); // échecs d'outil d'affil
 export const REVIEW_DAYS = num("DOT_REVIEW_DAYS", 7); // revue de son budget par le dot (0 = jamais)
 export const SKILLS_DIR = join(process.env.PI_CODING_AGENT_DIR ?? join(HOME, "agent"), "skills");
 export const LATE_SKIP_MS = 15 * 60_000;
+// La personne d'abord : pas de nouveau run tant qu'elle a parlé il y a moins de DOT_QUIET_MINUTES.
+export const QUIET_MINUTES = num("DOT_QUIET_MINUTES", 3);
+// Un événement parti avec plus de DOT_STALE_HOURS de retard (sur son heure prévue, ou sur son entrée
+// dans la file) : le run décide d'abord s'il a encore du sens (0 = jamais).
+export const STALE_HOURS = num("DOT_STALE_HOURS", 6);
 export const MAX_TEXT = 4000;
 
 export type Kind = "tâche" | "veille" | "boîte" | "revue";
-export interface DotEvent { id: string; kind: Kind; text: string; tries?: number; source?: string }
+export interface DotEvent {
+  id: string;
+  kind: Kind;
+  text: string;
+  tries?: number;
+  source?: string;
+  queued?: string; // entrée dans la file
+  due?: string; // l'heure à laquelle il aurait dû partir (une tâche planifiée)
+}
 export interface State {
   paused?: boolean;
   lastAlive?: string;
@@ -56,6 +69,7 @@ export interface State {
   nextReview?: string; // prochaine revue de budget
   projectsMigrated?: boolean; // la mémoire a été répartie en notes par projet
   appliedModel?: string; // dernier DOT_MODEL imposé à la conversation reprise
+  model?: { provider: string; id: string }; // le modèle de la conversation : les runs prennent le même
   conversationSession?: string; // le fichier de session de la conversation, que le hub reprend au redémarrage
 }
 export interface Watch { id: string; command: string; every: number; prompt: string; paused?: boolean; onStart?: boolean; hash?: string; output?: string; nextCheck: string }
@@ -129,6 +143,7 @@ export interface Shared {
   tickTimer?: ReturnType<typeof setInterval>;
   startDone?: boolean; // les tâches « au démarrage » de ce processus sont lancées
   running?: boolean; // un run tourne : survit au rechargement des extensions, comme le run lui-même
+  lastTalk?: number; // dernier échange avec la personne (message reçu, réponse finie), en ms
 }
 
 // Une commande proposée à la personne sur ses canaux. `run` : instantanée, sans le modèle.

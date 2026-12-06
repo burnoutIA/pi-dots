@@ -14,6 +14,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { trustedCommand, trustedPath } from "./trusted.ts";
 import { log } from "./log.ts";
+import { auditSuspect } from "./audit.ts";
 
 // Les outils du dot, et l'écriture de fichiers : leur résultat vient du dot lui-même.
 // Les fichiers livrés avec l'image et les apps du dot : leur lecture n'est pas un contenu venu du
@@ -304,6 +305,7 @@ export function injections(pi: ExtensionAPI) {
       const judge = st.exposed ? undefined : (text: string) => askJudge(text, event.toolName, model);
       const found = await guard(d, event.toolName, event.input, event.content ?? [], chunks, { judge });
       if (!found) return;
+      auditSuspect(event.toolCallId, event.toolName, found.verdict);
       if (!st.exposed && found.verdict.strong) {
         st.exposed = { tool: event.toolName, level: found.verdict.level, excerpt: found.verdict.excerpt };
         // Avant que le modèle lise le contenu : l'injection n'a encore rien pu dire.

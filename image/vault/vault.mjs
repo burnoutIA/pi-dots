@@ -15,7 +15,7 @@
 // Le reste du trafic (HTTPS_PROXY) passe par le proxy sortant : internet ouvert, adresses privées
 // refusées sauf celles de `allow`.
 
-import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { lookup } from "node:dns/promises";
 import { randomBytes } from "node:crypto";
 import http from "node:http";
@@ -38,6 +38,11 @@ const LOGS = process.env.VAULT_LOGS ?? "/logs";
 const INBOX = process.env.VAULT_INBOX ?? "/inbox";
 // La quarantaine des sessions exposées : à la racine du dossier du dot, hors de portée du dot.
 const QUARANTINE = process.env.VAULT_QUARANTINE ?? join(dirname(CONFIG_FILE), ".quarantaine");
+// Le registre du coffre : à la racine du dossier du dot, hors de portée du dot (son conteneur ne monte
+// que state/). Le journal du coffre y est recopié, avec chaque appel d'outil du dot (route tool).
+// Le dot peut réécrire state/logs, pas ce registre. Gardé VAULT_JOURNAL_DAYS jours.
+const JOURNAL = process.env.VAULT_JOURNAL ?? join(dirname(CONFIG_FILE), ".journal");
+const JOURNAL_DAYS = Number(process.env.VAULT_JOURNAL_DAYS || 90);
 const PORT = Number(process.env.VAULT_PORT ?? 8080);
 const OWNER = Number(process.env.TELEGRAM_OWNER_ID);
 const TELEGRAM_SECRET = "TELEGRAM_TOKEN";
@@ -61,7 +66,54 @@ function log(type, data = {}) {
     mkdirSync(LOGS, { recursive: true });
     appendFileSync(join(LOGS, `${day()}.jsonl`), line + "\n");
   } catch {}
+  record(line);
   if (type !== "net.out") console.log(line);
+}
+
+// Une ligne du registre (hors de portée du dot). Les fichiers de plus de JOURNAL_DAYS jours partent,
+// vérifié une fois par jour.
+let pruned = "";
+function record(line) {
+  try {
+    mkdirSync(JOURNAL, { recursive: true, mode: 0o700 });
+    const today = day();
+    if (pruned !== today) {
+      pruned = today;
+      const limit = day(new Date(Date.now() - JOURNAL_DAYS * 86_400_000));
+      for (const name of readdirSync(JOURNAL)) if (/^\d{4}-\d{2}-\d{2}\.jsonl$/.test(name) && name.slice(0, 10) < limit) rmSync(join(JOURNAL, name), { force: true });
+    }
+    appendFileSync(join(JOURNAL, `${today}.jsonl`), line + "\n", { mode: 0o600 });
+  } catch {}
+}
+
+// Un appel d'outil déclaré par l'extension du dot : au registre seulement (pas dans state/logs, que le
+// dot lit). Des champs connus, de taille bornée : le reste du corps est ignoré.
+const PHASES = new Set(["call", "result", "suspect"]);
+function toolRecord(body) {
+  const phase = String(body.phase ?? "");
+  if (!PHASES.has(phase)) throw Object.assign(new Error(`phase : ${[...PHASES].join(", ")}`), { status: 400 });
+  const text = (v, n) => (v === undefined || v === null ? undefined : String(v).slice(0, n));
+  const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : undefined);
+  const entry = {
+    t: new Date().toISOString(),
+    role: body.role === "run" ? "run" : "conversation",
+    type: `tool.${phase}`,
+    pid: num(body.pid),
+    session: text(body.session, 120),
+    piSession: text(body.piSession, 200),
+    seq: num(body.seq),
+    id: text(body.id, 120),
+    parent: text(body.parent, 120),
+    tool: text(body.tool, 80),
+    input: phase === "call" ? text(typeof body.input === "string" ? body.input : JSON.stringify(body.input ?? null), 4000) : undefined,
+    error: phase === "result" ? Boolean(body.error) : undefined,
+    chars: num(body.chars),
+    ms: num(body.ms),
+    level: text(body.level, 40),
+    score: num(body.score),
+    exposes: phase === "suspect" ? Boolean(body.exposes) : undefined,
+  };
+  record(JSON.stringify(entry));
 }
 
 // --- Les secrets ----------------------------------------------------------------------------------
@@ -584,7 +636,7 @@ function reply(res, status, body) {
 
 const gate = createGate({
   slots: Number(process.env.VAULT_MODEL_SLOTS || 1), // 0 : pas de file
-  graceMs: Number(process.env.VAULT_MODEL_GRACE_MS || 4000),
+  graceMs: Number(process.env.VAULT_MODEL_GRACE_MS || 180_000), // la conversation garde le modèle 3 min après chaque appel
   holdMs: Number(process.env.VAULT_MODEL_HOLD_MS || 15 * 60_000),
   onHoldExpired: (role) => log("model.hold", { caller: role === "worker" ? "run" : "conversation", note: "appel trop long : sa place est rendue" }),
 });
@@ -873,6 +925,20 @@ async function control(req, res, path) {
       log("injection.held", { id: e.id, session: e.session, by: e.role, tool: e.tool, input: JSON.stringify(e.input).slice(0, 200) });
       heldNotice([e.session]);
       return reply(res, 200, { id: e.id });
+    } catch (error) {
+      return reply(res, error.status ?? 500, error.message);
+    }
+  }
+  if (req.method === "POST" && path === "tool") {
+    let body;
+    try {
+      body = await readBody(req);
+    } catch {
+      return reply(res, 400, "corps JSON attendu");
+    }
+    try {
+      toolRecord(body);
+      return reply(res, 200, { ok: true });
     } catch (error) {
       return reply(res, error.status ?? 500, error.message);
     }

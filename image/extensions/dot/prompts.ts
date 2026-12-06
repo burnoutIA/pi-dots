@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readMemory } from "./memory.ts";
 import { MEMORY, type Plan, type Work, board, objectiveBlock, readPlan } from "./plan.ts";
-import { AUTONOMY, type DotEvent, stamp } from "./common.ts";
+import { AUTONOMY, type DotEvent, local, stamp } from "./common.ts";
 
 // La section mcp_servers de pi liste comme « non déclaré, à charger avec tool_search » tout serveur
 // qui a des outils deferred, même quand d'autres de ses outils sont déjà déclarés. Les modèles en
@@ -57,12 +57,29 @@ export function planPrompt(plan: Plan, work: Extract<Work, { kind: "plan" }>): s
   ].join("\n");
 }
 
-export function eventPrompt(event: DotEvent): string {
+// Le retard d'un événement, en clair (« 3 h », « 8 j »).
+function delay(ms: number): string {
+  const hours = Math.round(ms / 3_600_000);
+  return hours < 48 ? `${hours} h` : `${Math.round(hours / 24)} j`;
+}
+
+// lateMs : l'événement part avec ce retard (0 : à l'heure). Au-delà de DOT_STALE_HOURS, le run
+// commence par décider s'il a encore du sens : une échéance passée, une occasion manquée, un travail
+// fait depuis… Le rejouer tel quel prendrait le modèle pour rien, et dirait des choses périmées.
+export function eventPrompt(event: DotEvent, lateMs = 0): string {
+  const decide = lateMs
+    ? [
+        `D'abord, une décision : ceci arrive avec ${delay(lateMs)} de retard${event.due ? ` (prévu le ${local(event.due)})` : ""}. A-t-il encore du sens aujourd'hui ? Une date ou une occasion passée, une information périmée, un travail déjà fait depuis : regarde ton journal, ton tableau et les notes du projet concerné avant de trancher.`,
+        "- Plus de sens : ne fais rien d'autre. Ta réponse finale commence par « [sans objet] », suivi de la raison en une ligne. Si une version adaptée pourrait encore servir la personne, propose-la-lui dans un seul `notify` court, sans la faire.",
+        "- Encore du sens, ou en partie : fais-le en l'adaptant à aujourd'hui, et dis dans ton compte-rendu ce que le retard a changé.",
+        "",
+      ].join("\n")
+    : "";
   const followUp =
     AUTONOMY === "libre"
       ? "Si cela demande un travail suivi, crée un objectif (`objective` add) ou des todos plutôt que de tout faire maintenant."
       : "Si cela demande un travail suivi : des todos dans un projet existant (`todo` add) ; un nouveau projet, une tâche récurrente ou une veille, propose-les à la personne avec `notify`, sans les créer toi-même.";
-  return `${event.text}\n\n${followUp} Si tu as appris quelque chose de durable, note-le avec \`remember\`. Ta réponse finale est un compte-rendu de deux ou trois lignes.`;
+  return `${decide}${event.text}\n\n${followUp} Si tu as appris quelque chose de durable, note-le avec \`remember\`. Ta réponse finale est un compte-rendu de deux ou trois lignes.`;
 }
 
 

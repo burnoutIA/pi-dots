@@ -4,13 +4,15 @@
 //
 //   - un appel à la fois (slots), les autres attendent leur tour ;
 //   - la conversation passe avant les runs : la personne attend, un run peut attendre ;
-//   - juste après un appel de la conversation, son appel suivant (le tour continue après un outil)
-//     garde la priorité quelques secondes (graceMs) : un run ne s'intercale pas au milieu d'un tour ;
+//   - après un appel de la conversation, elle garde le modèle un moment (graceMs, 3 min par défaut) :
+//     la suite du tour (après un outil) et la réponse de la personne, qui vient souvent dans les minutes
+//     qui suivent. Un run qui s'intercalerait ferait perdre au serveur le cache de la conversation, et
+//     son prochain appel relirait tout le contexte (des dizaines de milliers de jetons) ;
 //   - un appel qui ne rend pas la main (flux bloqué) libère sa place au bout de holdMs.
 //
 // Le rôle vient de l'en-tête x-dot-role que pi ajoute aux appels (DOT_ROLE : « worker » pour un run).
 
-export function createGate({ slots = 1, graceMs = 4000, holdMs = 15 * 60_000, onHoldExpired = () => {} } = {}) {
+export function createGate({ slots = 1, graceMs = 180_000, holdMs = 15 * 60_000, onHoldExpired = () => {} } = {}) {
   let busy = 0;
   let lastConversation = 0;
   let timer = null;
