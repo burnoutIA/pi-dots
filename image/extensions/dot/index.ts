@@ -24,6 +24,7 @@
 //   budget.ts    le budget de contexte : coût des outils déclarés, usage réel
 //   channels.ts  les commandes proposées à la personne sur ses canaux
 //   injection.ts les résultats d'outils venus du dehors, analysés avant le modèle
+//   body.ts      proprioception : ses limites (prompt système), l'heure et son état (chaque message)
 //   audit.ts     chaque appel d'outil, déclaré au registre du coffre (hors de portée du dot)
 //   plan.ts, memory.ts, usage.ts, schedule.ts, outage.ts, live.ts, log.ts : la logique pure, testée seule
 
@@ -47,6 +48,7 @@ import { applyAccepted, idleExposed, injections, prepareRun } from "./injection.
 import { apps } from "./apps.ts";
 import { images } from "./image.ts";
 import { audit } from "./audit.ts";
+import { bodySection, statusLine } from "./body.ts";
 
 // pi --continue reprend la conversation avec le modèle qu'elle avait, pas le défaut des réglages :
 // un DOT_MODEL changé dans le .dot est donc imposé une fois (un /model ultérieur reste respecté).
@@ -81,6 +83,7 @@ export default function (pi: ExtensionAPI) {
   let atStart = "";
   let brokenSkills: string[] = [];
   let budgetNote = "";
+  let bodyNote = "";
   let lastCtx: any = null;
   // Chaque appel d'outil est compté (et le skill qu'il touche) : c'est sur cet usage réel que le
   // dot décide ce qui reste déclaré au modèle.
@@ -93,6 +96,7 @@ export default function (pi: ExtensionAPI) {
     mkdirSync(MEMORY, { recursive: true });
     if (!existsSync(usageFile(MEMORY))) seedUsage();
     atStart = memorySection(WORKER ? process.env.DOT_OBJECTIVE ?? "" : "");
+    bodyNote = bodySection(context?.model ? { provider: context.model.provider, id: context.model.id } : undefined);
     lastCtx = context;
     budgetNote = ""; // calculée au premier appel, quand les outils MCP sont connectés
     brokenSkills = skillProblems(join(process.env.PI_CODING_AGENT_DIR ?? join(HOME, "agent"), "skills"));
@@ -108,6 +112,7 @@ export default function (pi: ExtensionAPI) {
           : "This is your conversation with the person. You have NO autonomy (DOT_AUTONOMY=aucune): you only work while the person talks to you, here. Nothing wakes you up on your own: no work runs, no scheduled tasks, no watches, no periodic review. Whatever your instructions say about runs, `[dot:todo]`, `[dot:plan]`, `[dot:tâche]`, `[dot:veille]`, `[dot:revue]`, `schedule` or `watch` does not apply to you. Do the work now, in this conversation. Your board of projects (`objective`, `todo`) is only a shared memory of what is going on and what is left: nothing executes it; you take it up together with the person. Each project's notes are loaded only when needed: as soon as the person talks about a project, open them with `objective` show. Files dropped in your inbox are shown here as `[dot:boîte]` messages. If something should be done later or regularly, tell the person: you cannot do it on your own.",
       dot_memory: `Your persistent state, as it was when this session started (read /dot/memory again for the current version):\n\n${atStart}`,
       dot_budget: (budgetNote ||= budgetSection(pi, lastCtx)),
+      dot_body: bodyNote,
       ...(brokenSkills.length
         ? {
             dot_skills: `These skills of yours are NOT loaded, because their SKILL.md does not start with the required header: ${brokenSkills.join(", ")}. Fix each one now: the file must start with\n---\nname: <folder name>\ndescription: <what it does and when to use it, one sentence>\n---`,
@@ -117,6 +122,8 @@ export default function (pi: ExtensionAPI) {
     // Lue quand pi assemble le prompt, après tous les gestionnaires : celui de pi qui attend la
     // connexion des serveurs MCP passe après celui-ci, leurs outils ne sont pas encore là.
     Object.defineProperty(event.systemPromptOptions.sections, "dot_mcp_direct", { enumerable: true, configurable: true, get: () => mcpDirectSection(pi) });
+    // L'heure et l'état du dot, joints au message de la personne (un run a déjà la date dans son prompt).
+    if (!WORKER) return { message: { customType: "dot-etat", content: statusLine(loadState()), display: false } };
   });
 
   const tools = registerTools(pi);
