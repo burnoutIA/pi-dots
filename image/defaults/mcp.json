@@ -22,7 +22,7 @@
         "--proxy-server", "http://dot-vault:8080"
       ],
       "timeout": 300,
-      "exposure": "direct",
+      "exposure": "deferred",
       "description": "Un vrai navigateur (Chromium) : ouvrir des pages, cliquer, remplir des formulaires, faire des captures. Le profil est gardé d'un démarrage à l'autre."
     }
   }
