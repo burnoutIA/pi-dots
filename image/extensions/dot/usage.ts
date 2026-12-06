@@ -93,7 +93,8 @@ export function setExposure(dir: string, names: string[], exposure: Exposure): {
     if (PROTECTED.has(name)) refused.push(name);
     else {
       const key = keyOf(name);
-      if (exposure === "direct") delete loadout[key];
+      // Un serveur MCP garde « direct » écrit : il l'emporte sur un serveur différé par défaut.
+      if (exposure === "direct" && !key.endsWith("__*")) delete loadout[key];
       else loadout[key] = exposure;
       applied.add(key);
     }
@@ -102,13 +103,15 @@ export function setExposure(dir: string, names: string[], exposure: Exposure): {
   return { applied: [...applied], refused };
 }
 
-// Report du choix dans la configuration MCP de pi : un serveur différé passe en exposure « deferred ».
+// Report du choix dans la configuration MCP de pi : un serveur passe en « deferred » ou en « direct ».
 // Part toujours de la configuration d'origine du dépôt, dont les réglages (ex. « hidden ») restent prioritaires.
 export function applyToMcp(base: any, loadout: Record<string, Exposure>): any {
   const mcp = JSON.parse(JSON.stringify(base));
   for (const [server, conf] of Object.entries<any>(mcp.mcpServers ?? {})) {
     const chosen = loadout[`mcp__${server}__*`] ?? loadout[`mcp__${server.replace(/-/g, "_")}__*`];
-    if (chosen === "deferred" && conf.exposure !== "hidden") conf.exposure = "deferred";
+    if (conf.exposure === "hidden") continue;
+    if (chosen === "deferred") conf.exposure = "deferred";
+    else if (chosen === "direct") conf.exposure = "direct";
   }
   return mcp;
 }

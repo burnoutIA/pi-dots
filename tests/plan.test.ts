@@ -197,7 +197,12 @@ test("loadout : réglage fixe, un serveur MCP en entier, les outils de base touj
   assert.equal(mcp.mcpServers.playwright.exposure, "direct");
   assert.equal(base.mcpServers.ketch.exposure, "direct", "la config d'origine n'est pas modifiée");
   u.setExposure(d, ["mcp__ketch__scrape", "watch"], "direct");
-  assert.deepEqual(u.readLoadout(d), { grep: "deferred" });
+  assert.deepEqual(u.readLoadout(d), { grep: "deferred", "mcp__ketch__*": "direct" }, "un serveur garde « direct » écrit");
+  // Un serveur différé par défaut (le navigateur) se redéclare.
+  u.setExposure(d, ["mcp__playwright__browser_click"], "direct");
+  const back = u.applyToMcp({ mcpServers: { playwright: { command: "x", exposure: "deferred" }, cache: { command: "c", exposure: "hidden" } } }, { ...u.readLoadout(d), "mcp__cache__*": "direct" });
+  assert.equal(back.mcpServers.playwright.exposure, "direct");
+  assert.equal(back.mcpServers.cache.exposure, "hidden", "« hidden » du dépôt reste prioritaire");
 });
 
 test("suivi en direct : appels décrits en clair, étapes et résultat mis en forme", async () => {
