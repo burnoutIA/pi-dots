@@ -21,6 +21,20 @@ export function mcpDirectSection(pi: ExtensionAPI): string {
 
 export function todoPrompt(plan: Plan, work: Extract<Work, { kind: "todo" }>): string {
   const { objective, todo, resume } = work;
+  // À froid : ni le plan (les résultats des autres todos), ni les notes du projet. Le todo dit tout.
+  if (todo.fresh)
+    return [
+      `[dot:todo] ${stamp()}`,
+      `Objectif ${objective.id} : ${objective.title}`,
+      "",
+      `Ton todo, à froid : ${todo.id} · ${todo.text}`,
+      ...(resume ? ["Ce todo était déjà en cours (run interrompu ou pas terminé) : regarde où tu en étais, puis continue."] : []),
+      "",
+      "Tu pars à froid, exprès : ce que tu as le droit de savoir est dans ce todo. N'ouvre ni les notes du projet (`objective` show) ni le travail des runs précédents ; découvre par toi-même.",
+      "Fini : `todo` done, avec le résultat ; il te faut la personne : `notify` puis `todo` wait.",
+      `Note ce que tu as trouvé dans les notes du projet (\`remember\` avec project: ${objective.id}).`,
+      "Ta réponse finale est un compte-rendu de deux ou trois lignes.",
+    ].join("\n");
   return [
     `[dot:todo] ${stamp()}`,
     `Objectif ${objective.id} : ${objective.title}`,

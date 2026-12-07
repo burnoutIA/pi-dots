@@ -427,13 +427,16 @@ export default function (pi: ExtensionAPI) {
       });
       const label = `${objective.title} · ${next.todo.text}`;
       changeState((s) => (s.running = { label, since: now() }));
-      const prep = await prepareRun(sessionId, [`todo:${next.todo.id}`, `objective:${objective.id}`]);
+      // À froid : sa propre session, et sans DOT_OBJECTIVE, les notes du projet ne sont pas chargées.
+      const fresh = !!next.todo.fresh;
+      const prep = await prepareRun(fresh ? `dot-todo-${next.todo.id}` : sessionId, [`todo:${next.todo.id}`, `objective:${objective.id}`]);
       const result = await runWorker(todoPrompt(readPlan(), next), {
         label,
-        kind: next.resume ? "todo:reprise" : "todo",
+        kind: `${fresh ? "todo:froid" : "todo"}${next.resume ? ":reprise" : ""}`,
         session: prep.session,
         exposed: prep.exposed,
         objective: objective.id,
+        cold: fresh || undefined,
         todo: next.todo.id,
       });
       if (result.unavailable) {

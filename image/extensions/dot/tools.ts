@@ -293,11 +293,12 @@ export function registerTools(pi: ExtensionAPI): Map<string, any> {
     label: "todo",
     description:
       "Manage the todos of an objective: the concrete steps that lead to it. Each ready todo is taken up by a work run, one at a time. " +
-      "action: `add` (objective, text, optional not_before), `list` (optional objective), `done` (id, result), `wait` (id, reason: you need the person or something external), `reopen` (id, optional text: e.g. after the person answered), `drop` (id, reason).",
+      "action: `add` (objective, text, optional not_before, optional fresh), `list` (optional objective), `done` (id, result), `wait` (id, reason: you need the person or something external), `reopen` (id, optional text: e.g. after the person answered), `drop` (id, reason).",
     promptSnippet: "todo: add, complete, block, reopen or list the steps of an objective",
     promptGuidelines: [
       "Keep todos small, concrete and checkable. Add the next ones as soon as you know them.",
       "When the person answers a question a todo was waiting for, `reopen` it with what they said.",
+      "`fresh`: the run starts cold, in a new session, without the objective's history or project notes (an independent test, a second opinion). Put in the text everything it may know.",
     ],
     parameters: Type.Object({
       action: Type.String({ description: "add | list | done | wait | reopen | drop" }),
@@ -305,6 +306,7 @@ export function registerTools(pi: ExtensionAPI): Map<string, any> {
       objective: Type.Optional(Type.String({ description: "Objective id (for add, or to filter list)" })),
       text: Type.Optional(Type.String({ description: "The step, as an action (for add, or to rewrite it on reopen)" })),
       not_before: Type.Optional(Type.String({ description: "With add: do not start before this local date-time (ISO, 2026-10-23T09:00)" })),
+      fresh: Type.Optional(Type.Boolean({ description: "With add: run cold, in a new session, without the objective's history or project notes" })),
       result: Type.Optional(Type.String({ description: "With done: what was done or found" })),
       reason: Type.Optional(Type.String({ description: "With wait or drop: why" })),
     }),
@@ -321,13 +323,14 @@ export function registerTools(pi: ExtensionAPI): Map<string, any> {
         if (args.not_before && Number.isNaN(new Date(args.not_before).getTime())) return answer("`not_before` is not a valid date.", true);
         const todo: Todo = { id: newId(), objective: args.objective, text, status: "todo", runs: 0, created: now(), updated: now() };
         if (args.not_before) todo.notBefore = new Date(args.not_before).toISOString();
+        if (args.fresh) todo.fresh = true;
         updatePlan((p) => {
           p.todos.push(todo);
           const o = p.objectives.find((x) => x.id === todo.objective);
           if (o) delete o.idleUntil;
         });
         log("plan.change", { tool: "todo", action: "add", objective: todo.objective, todo: todo.id, text: todo.text.slice(0, 200) });
-        return answer(`Todo ${todo.id} added: ${todo.text}`);
+        return answer(`Todo ${todo.id} added${todo.fresh ? " (cold run)" : ""}: ${todo.text}`);
       }
       const found = updatePlan((p) => {
         const t = p.todos.find((x) => x.id === args.id);

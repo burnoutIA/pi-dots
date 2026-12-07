@@ -42,6 +42,7 @@ export interface Todo {
   text: string;
   status: TodoStatus;
   notBefore?: string; // pas avant cette date
+  fresh?: boolean; // à froid : une session neuve, sans l'historique ni les notes du projet
   reason?: string; // pourquoi il attend, ou pourquoi il est abandonné
   result?: string;
   runs: number; // runs passés dessus sans le terminer
@@ -144,6 +145,7 @@ export function board(plan: Plan, at = new Date()): string {
 
 export function todoLine(t: Todo): string {
   const extra = [
+    t.fresh ? "à froid" : "",
     t.notBefore && t.status === "todo" && new Date(t.notBefore) > new Date() ? `pas avant le ${local(t.notBefore)}` : "",
     t.status === "waiting" && t.reason ? `attend : ${t.reason}` : "",
     t.status === "dropped" && t.reason ? `abandonné : ${t.reason}` : "",

@@ -13,7 +13,7 @@ import { CHECKPOINT_TURNS, FAIL_STREAK, LIVE_FILE, LOOP_REPEATS, RUN_MINUTES, RU
 // « loop.suspect » dès qu'un même appel d'outil (même nom, mêmes arguments) se répète
 // LOOP_REPEATS fois de suite.
 // exposed : le run part de quelque chose venu d'une session exposée (voir injection.ts) ; il démarre exposé.
-export interface RunInfo { label: string; kind: string; session: string; objective?: string; todo?: string; exposed?: string }
+export interface RunInfo { label: string; kind: string; session: string; objective?: string; todo?: string; exposed?: string; cold?: boolean }
 
 export interface RunResult { ok: boolean; text: string; unavailable: boolean }
 
@@ -33,7 +33,7 @@ export function runWorker(prompt: string, info: RunInfo): Promise<RunResult> {
     const model = [...(provider ? ["--provider", provider] : []), ...(id ? ["--model", id] : [])];
     const child = spawn("pi", [...extensions, ...model, "-p", "--mode", "json", "--session-id", info.session, "--", prompt], {
       cwd: WORKSPACE,
-      env: { ...process.env, DOT_ROLE: "worker", DOT_OBJECTIVE: info.objective ?? "", DOT_SESSION: info.session, DOT_EXPOSED: info.exposed ?? "" },
+      env: { ...process.env, DOT_ROLE: "worker", DOT_OBJECTIVE: info.cold ? "" : info.objective ?? "", DOT_SESSION: info.session, DOT_EXPOSED: info.exposed ?? "" },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let text = "";

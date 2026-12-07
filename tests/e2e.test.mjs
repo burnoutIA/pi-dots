@@ -217,3 +217,24 @@ test("autonomie prudente : un run ne crée pas seul une tâche planifiée, il la
   await until(() => !state().running, 30_000, "le run ne se termine pas");
   await stopDot();
 });
+
+test("un todo à froid : une session neuve, sans l'historique de l'objectif ni ses notes", { timeout: 120_000 }, async () => {
+  const st = state();
+  delete st.backoffUntil;
+  writeFileSync(join(MEMORY, "state.json"), JSON.stringify(st));
+  writeFileSync(join(MEMORY, "projets", "o1.md"), "- note-du-projet : les identifiants de la cible\n");
+  writePlan(["froid"]);
+  const plan = JSON.parse(readFileSync(join(MEMORY, "plan.json"), "utf8"));
+  plan.todos[0].fresh = true;
+  writeFileSync(join(MEMORY, "plan.json"), JSON.stringify(plan));
+  await startDot("modele-b");
+  const run = () => requests.filter((r) => r.users.some((u) => u.includes("à froid : froid")));
+  await until(() => run().length, 60_000, "le run à froid n'a pas eu lieu");
+  const all = run().flatMap((r) => r.all);
+  assert.ok(!all.some((m) => m.includes("Ton todo : t1")), "pas l'historique de la session de l'objectif");
+  assert.ok(!all.some((m) => m.includes("note-du-projet")), "pas les notes du projet");
+  await until(() => !state().running, 30_000, "le run ne se termine pas");
+  const logs = readdirSync(join(HOME, "logs")).map((f) => readFileSync(join(HOME, "logs", f), "utf8")).join("");
+  assert.match(logs, /"type":"run.start"[^\n]*"session":"dot-todo-froid"/);
+  await stopDot();
+});
