@@ -33,14 +33,14 @@ export function declared(pi: ExtensionAPI) {
 }
 
 // Une note fixe pour la session (le début du contexte reste identique d'un appel à l'autre).
-export function budgetSection(pi: ExtensionAPI, ctx: any): string {
-  const model = ctx?.model;
+export function budgetSection(pi: ExtensionAPI, ctx: any, selected?: any): string {
+  const model = selected ?? ctx?.model;
   const window = model?.contextWindow ?? ctx?.getContextUsage?.()?.contextWindow;
   const tools = declared(pi);
   const toolTokens = tools.reduce((n: number, t: any) => n + declaredTokens(t), 0);
   return [
     `Your context budget: model ${model ? `${model.provider}/${model.id}` : "unknown"}${window ? `, context window ${window} tokens` : ""}.`,
-    `Before you do anything, your instructions and the ${tools.length} tools declared to you take thousands of tokens (tools alone ≈ ${toolTokens}), on every single call. Every token costs time, and the model may run on the person's own hardware.`,
+    `Before you do anything, your instructions and the ${tools.length} tools declared to you take thousands of tokens (tools alone ≈ ${toolTokens}), on every single call. Every token costs time, and money or the person's hardware depending on where your model runs.`,
     "Be frugal: keep skills short (the essentials in SKILL.md, details in separate files read only when needed), make scripts print only what you need, never paste large outputs.",
     "Which tools are declared is a fixed setting: deferred tools are found with `tool_search`. You never change it while working; `budget` shows your real usage, and you propose a change to the person if one is worth it.",
   ].join("\n");

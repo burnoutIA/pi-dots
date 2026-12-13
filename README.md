@@ -55,6 +55,8 @@ vault:
 - **Le dot ne voit jamais ce fichier.** Au démarrage, l'application en extrait seulement `env`, `model` et `prompt` pour lui. Seul le coffre lit le nœud `vault`, et il y ajoute les secrets que tu lui donnes **en gardant tes commentaires**.
 - **Le modèle passe par le coffre** : le dot ne reçoit ni l'adresse du serveur ni la clé. Il appelle `http://dot-vault:8080/model/<provider>/…`, et le coffre envoie l'appel au serveur de `baseUrl` en y ajoutant la clé. L'ancienne forme (`baseUrl: http://dot-vault:8080/http/<serveur>/…`) marche toujours.
 - **Garde-fou** : `./dot start` refuse un réglage de `env` qui ressemble à un secret (`…_API_KEY`, `…TOKEN`…), ainsi qu'une clé en clair dans `model`.
+- **Ce que le dot sait de ta machine** : à chaque démarrage, `./dot` relève le système, le processeur, la mémoire, les cartes graphiques (et leur VRAM), la langue et le nom de ton compte, et les lui donne. Installé sur une autre machine, le dot connaît celle-là. Il sait aussi qu'aucune de ces cartes n'est dans son conteneur.
+- **Ce que le dot sait de son modèle** : où il tourne (ta machine, ton réseau local ou internet, déduit de `baseUrl` sans lui en donner l'adresse) et, si tu l'écris, la `description` du provider : ce qu'est ce serveur et comment il se comporte (par exemple qu'il charge les modèles à la demande, ou ce qu'il sait faire d'autre). Quelques phrases suffisent ; le dot la lit dans son prompt.
 - **Les modèles** : au démarrage, le dot demande à chaque provider compatible OpenAI la liste de ses modèles (`GET <baseUrl>/models`, par le coffre) et ajoute ceux qui ne sont pas déclarés. Le modèle par défaut reste `DOT_MODEL` ; les autres se choisissent ensuite (`/model`, ou le menu de l'application). Le dot n'a qu'un modèle à la fois : celui que tu choisis dans la conversation vaut aussi pour son travail autonome, dès le run suivant (un run déjà parti finit sur l'ancien). Un `DOT_MODEL` changé dans le .dot l'emporte au redémarrage. Un modèle déclaré dans `models` garde son réglage. `discover: false` sur un provider garde sa liste telle quelle (utile chez un fournisseur qui liste des centaines de modèles).
 - **Le fichier contient tes secrets en clair** : il est créé lisible par toi seul. Garde-le comme un trousseau de clés.
 
@@ -150,6 +152,7 @@ Valeurs par défaut entre parenthèses :
 |---|---|
 | `DOT_PROVIDER`, `DOT_MODEL`, `DOT_THINKING` | le modèle (un provider connu de pi, ou déclaré dans `model`) |
 | `DOT_INTERFACE` | `tui` ou `rpc` (voir plus bas) |
+| `DOT_PERSON` | ton prénom, tel que le dot doit t'appeler. Sans ce réglage, il connaît le nom de ton compte sur la machine |
 | `TELEGRAM_OWNER_ID` | ton identifiant Telegram ; vide : pas de Telegram |
 | `DOT_MEMORY`, `DOT_CPUS`, `DOT_PIDS` | plafonds du conteneur (8g, 4, 2048) |
 | `DOT_RECHECK_MINUTES` | en autonomie `libre`, un objectif dont le plan n'a rien changé n'est réexaminé qu'après ce délai (60) |

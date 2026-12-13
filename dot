@@ -163,6 +163,41 @@ extract() {
   dotfile_tool -v "$DOTFILE:/dot.dot:ro" -v "$RUN:/run-out" "$IMAGE" /opt/dot/dotfile.mjs extract /dot.dot /run-out
 }
 setting() { grep -E "^$1=" "$RUN/env" 2>/dev/null | tail -1 | cut -d= -f2-; }
+
+# La machine de la personne, relevée à chaque démarrage (le dot ne la voit pas depuis son conteneur) :
+# système, processeur, mémoire, cartes graphiques, langue, nom du compte. Lignes DOT_HOST_*=… ; un
+# relevé qui échoue est laissé vide, sans bloquer le démarrage.
+host_facts() {
+  local os="" cpu="" ram="" gpus="" person=""
+  if [ "$(uname -s)" = Darwin ]; then
+    os="macOS $(sw_vers -productVersion 2>/dev/null)"
+    cpu="$(sysctl -n machdep.cpu.brand_string 2>/dev/null), $(sysctl -n hw.ncpu 2>/dev/null) threads"
+    ram="$(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1073741824 )) Go"
+    gpus="$(system_profiler SPDisplaysDataType 2>/dev/null | sed -nE 's/^ *Chipset Model: (.*)/\1/p' | paste -sd ';' -)"
+    person="$(id -F 2>/dev/null || true)"
+  else
+    os="$( (. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-Linux}") ), noyau $(uname -r)"
+    cpu="$(sed -nE 's/^model name\s*: (.*)/\1/p' /proc/cpuinfo 2>/dev/null | head -1), $(nproc 2>/dev/null) threads"
+    ram="$(awk '/^MemTotal/ {printf "%d Go", $2 / 1048576 + 0.5}' /proc/meminfo 2>/dev/null)"
+    local card slot name vram
+    for card in /sys/class/drm/card[0-9]*; do
+      [ -e "$card/device/vendor" ] && [[ "$card" != *-* ]] || continue
+      slot="$(sed -nE 's/^PCI_SLOT_NAME=//p' "$card/device/uevent" 2>/dev/null)"
+      name="$(command -v lspci >/dev/null && lspci -s "$slot" 2>/dev/null | sed -E 's/^[0-9a-f:.]+ [^:]*: //; s/ \(rev [^)]*\)$//; s/Advanced Micro Devices, Inc\. //')"
+      [ -n "$name" ] || name="carte $(cat "$card/device/vendor")"
+      vram="$(cat "$card/device/mem_info_vram_total" 2>/dev/null || true)"
+      [ -n "$vram" ] && vram="$(awk -v b="$vram" 'BEGIN { if (b >= 2^30) printf "%d Go", b / 2^30 + 0.5; else printf "%d Mo", b / 2^20 }')"
+      gpus+="${gpus:+;}$name${vram:+ ($vram de VRAM)}"
+    done
+    if command -v nvidia-smi >/dev/null; then # les cartes NVIDIA : leur nom et leur VRAM exacts
+      local nv; nv="$(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader,nounits 2>/dev/null | awk -F', ' '$2 ~ /^[0-9]+$/ {printf "%s%s (%d Go de VRAM)", (NR>1?";":""), $1, $2/1024 + 0.5}')"
+      if [ -n "$nv" ]; then gpus="$(printf '%s' "$gpus" | tr ';' '\n' | grep -vi nvidia | paste -sd ';' -)"; gpus+="${gpus:+;}$nv"; fi
+    fi
+    person="$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f5 | cut -d, -f1)"
+  fi
+  printf 'DOT_HOST_OS=%s\nDOT_HOST_CPU=%s\nDOT_HOST_RAM=%s\nDOT_HOST_GPUS=%s\nDOT_HOST_LOCALE=%s\nDOT_HOST_ACCOUNT=%s\n' \
+    "$os" "$cpu" "$ram" "${gpus#;}" "${LC_ALL:-${LANG:-}}" "${person:-$(id -un)}" | tr -d '\r'
+}
 interface_of() { grep -E '^\s*DOT_INTERFACE:' "$(dotfile_of "$1")" 2>/dev/null | head -1 | sed -E 's/^\s*DOT_INTERFACE:\s*"?([a-z]+).*/\1/' || true; }
 
 json_status() { # dossier → objet JSON
@@ -360,6 +395,7 @@ DESKTOP
     mkdir -p "$DIR"/{skills,extensions} "$STATE"/{agent,memory,inbox,workspace,browser,logs,channel/in,channel/out,livrables,apps}
     migrate_file "$DOTFILE" || { echo "Le fichier $DOTFILE ne peut pas être utilisé tel quel (voir ci-dessus)." >&2; exit 1; }
     extract || { echo "Le fichier $DOTFILE ne peut pas être utilisé tel quel (voir ci-dessus)." >&2; exit 1; }
+    host_facts >> "$RUN/env" 2>/dev/null || true
     [ -n "$(setting TELEGRAM_OWNER_ID)" ] && bot_warning >&2
     network "$NET_INTERNAL" --internal
     network "$NET_EXTERNAL"

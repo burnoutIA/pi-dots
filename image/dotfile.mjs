@@ -120,6 +120,40 @@ export function dotModels(model, vault = "http://dot-vault:8080") {
     if (!p?.baseUrl) continue;
     p.baseUrl = `${vault}/model/${encodeURIComponent(name)}`;
     p.apiKey = "dot-vault";
+    delete p.description; // pour le prompt du dot (modelInfo), inconnue de pi
+  }
+  return out;
+}
+
+// Pour la proprioception du dot : où tourne chaque fournisseur, sans lui en donner l'adresse.
+//   machine : la machine de la personne ; reseau : un serveur de son réseau local ; internet : un service distant.
+// La description d'un fournisseur (model.providers.<nom>.description) est écrite par la personne : ce
+// qu'est ce serveur et comment il se comporte. Le dot la lit dans son prompt système.
+export const PROVIDER_DESCRIPTION_MAX = 800;
+export function modelInfo(model) {
+  const places = modelPlaces(model);
+  const out = {};
+  for (const [name, p] of Object.entries(model?.providers ?? {})) {
+    const description = String(p?.description ?? "").replace(/\s+/g, " ").trim().slice(0, PROVIDER_DESCRIPTION_MAX);
+    if (places[name] || description) out[name] = { ...(places[name] ? { place: places[name] } : {}), ...(description ? { description } : {}) };
+  }
+  return out;
+}
+
+export function modelPlaces(model) {
+  const out = {};
+  for (const [name, p] of Object.entries(modelProviders(model))) {
+    let host = "";
+    try {
+      host = new URL(p.upstream).hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    } catch {}
+    out[name] = !host
+      ? "inconnu"
+      : /^(localhost|127\.|::1$|0\.0\.0\.0$|host\.(docker|containers)\.internal$)/.test(host)
+        ? "machine"
+        : /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|fd|fe80:)/.test(host) || /\.(local|lan|home|internal|ts\.net)$/.test(host) || !host.includes(".")
+          ? "reseau"
+          : "internet";
   }
   return out;
 }
@@ -134,6 +168,8 @@ export function extract(file, dir) {
   if (/"apiKey"\s*:\s*"(sk-|[A-Za-z0-9_-]{24,})/.test(model)) throw new Error("model contient une clé d'API en clair : mets-la dans vault et écris apiKey: \"{{NOM}}\".");
   mkdirSync(dir, { recursive: true });
   const lines = Object.entries(env).map(([k, v]) => `${k}=${v === null || v === undefined ? "" : String(v).replace(/\n/g, " ")}`);
+  const info = modelInfo(data.model);
+  if (Object.keys(info).length) lines.push(`DOT_MODEL_INFO=${JSON.stringify(info)}`);
   writeFileSync(join(dir, "env"), lines.join("\n") + "\n");
   writeFileSync(join(dir, "models.json"), JSON.stringify(dotModels(data.model ?? { providers: {} }), null, 2) + "\n");
   writeFileSync(join(dir, "meta.json"), JSON.stringify({ name: meta.name, description: meta.description ?? "", onclic: meta.onclic ?? "chat" }) + "\n");
@@ -172,6 +208,7 @@ model:
       baseUrl: http://host.docker.internal:8080/v1
       api: openai-completions
       apiKey: "{{MODEL_KEY}}"
+      # description: "Ce qu'est ce serveur et comment il se comporte (le dot le lit)"
       models:
         - id: mon-modele
           name: Mon modèle local

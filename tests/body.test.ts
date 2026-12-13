@@ -14,7 +14,7 @@ writeFileSync(join(cgroup, "memory.max"), String(8 * 2 ** 30));
 writeFileSync(join(cgroup, "memory.current"), String(2 * 2 ** 30));
 Object.assign(process.env, {
   DOT_HOME: home, DOT_CGROUP: cgroup, DOT_AUTONOMY: "prudent", DOT_TICK_MS: "60000", DOT_INJECTION_DETECTOR: "none", DOT_AUDIT: "off",
-  DOT_VAULT: "http://127.0.0.1:1", PI_CODING_AGENT_DIR: join(home, "agent"), TZ: "Europe/Paris",
+  DOT_VAULT: "http://127.0.0.1:1", DOT_NAME: "dot-test", DOT_GPU_DEVICES: join(home, "pas-de-gpu"), DOT_MODEL_INFO: JSON.stringify({ local: { place: "machine", description: "Mon serveur de modèles : décharge le modèle après 10 min sans requête." }, distant: { place: "internet" } }), PI_CODING_AGENT_DIR: join(home, "agent"), TZ: "Europe/Paris",
 });
 mkdirSync(join(home, "memory"), { recursive: true });
 mkdirSync(join(home, "workspace"), { recursive: true });
@@ -62,8 +62,37 @@ test("le prompt système dit les limites du conteneur et le modèle partagé, et
   assert.match(first.sections.dot_body, /4 CPU, 8\.0 Go of memory/);
   assert.match(first.sections.dot_body, /local\/le-modele/);
   assert.match(first.sections.dot_body, /Europe\/Paris/);
+  assert.match(first.sections.dot_body, /dot named dot-test/);
+  assert.match(first.sections.dot_body, /No GPU/);
+  assert.match(first.sections.dot_body, /on the person's own machine, outside your container/, "il sait où tourne son modèle");
+  assert.match(first.sections.dot_body, /person's machine is not your container/, "sans relevé : il ne sait rien de la machine");
+  assert.match(first.sections.dot_body, /describes this model server so: « Mon serveur de modèles : décharge/, "ce que la personne dit de son serveur");
   const second = await turn();
   assert.equal(second.sections.dot_body, first.sections.dot_body, "fixe : le cache du modèle reste valable");
+});
+
+test("la machine de la personne, relevée au démarrage, et son nom", async () => {
+  const { hostSection } = await import(`${src}/extensions/dot/body.ts`);
+  Object.assign(process.env, { DOT_HOST_OS: "Linux Exemple 1.0", DOT_HOST_RAM: "64 Go", DOT_HOST_GPUS: "Carte A (24 Go de VRAM);Carte B", DOT_HOST_LOCALE: "fr_FR.UTF-8", DOT_HOST_ACCOUNT: "jdoe" });
+  try {
+    const text = hostSection();
+    assert.match(text, /host of your container .*Linux Exemple 1\.0; 64 Go of RAM; GPU: Carte A \(24 Go de VRAM\), Carte B; language setting fr_FR\.UTF-8/);
+    assert.match(text, /none of its GPUs is in your container/);
+    assert.match(text, /account is « jdoe »: maybe a login/);
+    process.env.DOT_PERSON = "Camille";
+    assert.match(hostSection(), /The person's name: Camille\./);
+  } finally {
+    for (const k of ["DOT_HOST_OS", "DOT_HOST_RAM", "DOT_HOST_GPUS", "DOT_HOST_LOCALE", "DOT_HOST_ACCOUNT", "DOT_PERSON"]) delete process.env[k];
+  }
+});
+
+test("un autre modèle choisi en conversation : le corps dit le nouveau et où il tourne", async () => {
+  await handlers.model_select({ model: { provider: "distant", id: "autre-modele" }, source: "set" });
+  const { sections } = await turn();
+  assert.match(sections.dot_body, /distant\/autre-modele/);
+  assert.match(sections.dot_body, /remote service reached over the internet/);
+  assert.match(sections.dot_budget, /distant\/autre-modele/);
+  await handlers.model_select({ model: { provider: "local", id: "le-modele" }, source: "set" });
 });
 
 test("chaque message de la personne est suivi d'une ligne d'état cachée : l'heure, le run en cours, la file", async () => {
@@ -81,6 +110,7 @@ test("chaque message de la personne est suivi d'une ligne d'état cachée : l'he
 test("une alerte quand la mémoire manque ; rien de plus quand tout est calme", () => {
   writeFileSync(join(cgroup, "memory.current"), String(7.5 * 2 ** 30));
   assert.match(statusLine({ events: [] }), /mémoire à 94 %/);
+  assert.match(statusLine({ events: [] }, new Date(), 41.6), /contexte rempli à 42 %/);
   writeFileSync(join(cgroup, "memory.current"), String(1 * 2 ** 30));
   assert.match(statusLine({ events: [] }, new Date("2026-12-06T09:42:00Z")), /^\[dot:état\] dim\.? 06\/12\/2026 10:42$/);
 });

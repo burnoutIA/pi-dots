@@ -47,6 +47,22 @@ test("extract : le dot reçoit env et model, jamais le vault", () => {
   assert.equal(local.baseUrl, "http://dot-vault:8080/model/local", "le dot passe par la passerelle du coffre");
   assert.equal(local.apiKey, "dot-vault", "un leurre : ni la clé, ni son nom");
   assert.doesNotMatch(env + models, /sk-abc|MODEL_KEY|h:1/, "ni valeur, ni nom de secret, ni serveur réel");
+  const info = JSON.parse(env.match(/^DOT_MODEL_INFO=(.*)$/m)[1]);
+  assert.deepEqual(Object.keys(info.local), ["place"], "seulement où il tourne");
+});
+
+test("où tourne le modèle, sans son adresse : la machine, le réseau local ou internet", () => {
+  const places = lib.modelPlaces({ providers: {
+    a: { baseUrl: "http://host.docker.internal:8080/v1" }, b: { baseUrl: "http://192.168.1.20:8000/v1" },
+    c: { baseUrl: "http://gpu-box:8000/v1" }, d: { baseUrl: "https://api.example.com/v1" }, e: { baseUrl: "http://127.0.0.1:11434/v1" },
+  } });
+  assert.deepEqual(places, { a: "machine", b: "reseau", c: "reseau", d: "internet", e: "machine" });
+});
+
+test("la description d'un fournisseur va au prompt du dot, pas à pi", () => {
+  const model = { providers: { a: { baseUrl: "http://host.docker.internal:8080/v1", description: "Mon serveur :\n  charge les modèles à la demande." } } };
+  assert.deepEqual(lib.modelInfo(model), { a: { place: "machine", description: "Mon serveur : charge les modèles à la demande." } });
+  assert.equal(lib.dotModels(model).providers.a.description, undefined);
 });
 
 test("les fournisseurs vus du coffre : le vrai serveur et le nom de la clé, ancienne forme comprise", () => {

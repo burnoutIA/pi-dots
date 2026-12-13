@@ -85,6 +85,7 @@ export default function (pi: ExtensionAPI) {
   let budgetNote = "";
   let bodyNote = "";
   let lastCtx: any = null;
+  let selectedModel: any = null; // choisi en cours de conversation (le contexte de session_start a l'ancien)
   // Chaque appel d'outil est compté (et le skill qu'il touche) : c'est sur cet usage réel que le
   // dot décide ce qui reste déclaré au modèle.
   pi.on("tool_call", (event: any) => {
@@ -98,9 +99,17 @@ export default function (pi: ExtensionAPI) {
     atStart = memorySection(WORKER ? process.env.DOT_OBJECTIVE ?? "" : "");
     bodyNote = bodySection(context?.model ? { provider: context.model.provider, id: context.model.id } : undefined);
     lastCtx = context;
+    selectedModel = null;
     budgetNote = ""; // calculée au premier appel, quand les outils MCP sont connectés
     brokenSkills = skillProblems(join(process.env.PI_CODING_AGENT_DIR ?? join(HOME, "agent"), "skills"));
     if (brokenSkills.length) log("skills.broken", { skills: brokenSkills });
+  });
+  // Un autre modèle choisi en cours de conversation : le corps et le budget le disent.
+  pi.on("model_select", (event: any) => {
+    if (!event?.model) return;
+    bodyNote = bodySection({ provider: event.model.provider, id: event.model.id });
+    budgetNote = "";
+    selectedModel = event.model;
   });
   pi.on("before_agent_start", (event: any) => {
     event.systemPromptOptions.sections = {
@@ -111,7 +120,7 @@ export default function (pi: ExtensionAPI) {
           ? "This is your conversation with the person. You start with the global view (your board of projects); each project's notes are loaded only when needed: as soon as the person talks about a project, open its notes with `objective` show before answering. Your work on objectives runs separately (one session per objective); its reports reach this conversation as `[dot:compte-rendu]` messages. To start some work, create an objective or todos: the work runs will take them up."
           : "This is your conversation with the person. You have NO autonomy (DOT_AUTONOMY=aucune): you only work while the person talks to you, here. Nothing wakes you up on your own: no work runs, no scheduled tasks, no watches, no periodic review. Whatever your instructions say about runs, `[dot:todo]`, `[dot:plan]`, `[dot:tâche]`, `[dot:veille]`, `[dot:revue]`, `schedule` or `watch` does not apply to you. Do the work now, in this conversation. Your board of projects (`objective`, `todo`) is only a shared memory of what is going on and what is left: nothing executes it; you take it up together with the person. Each project's notes are loaded only when needed: as soon as the person talks about a project, open them with `objective` show. Files dropped in your inbox are shown here as `[dot:boîte]` messages. If something should be done later or regularly, tell the person: you cannot do it on your own.",
       dot_memory: `Your persistent state, as it was when this session started (read /dot/memory again for the current version):\n\n${atStart}`,
-      dot_budget: (budgetNote ||= budgetSection(pi, lastCtx)),
+      dot_budget: (budgetNote ||= budgetSection(pi, lastCtx, selectedModel)),
       dot_body: bodyNote,
       ...(brokenSkills.length
         ? {
@@ -123,8 +132,16 @@ export default function (pi: ExtensionAPI) {
     // connexion des serveurs MCP passe après celui-ci, leurs outils ne sont pas encore là.
     Object.defineProperty(event.systemPromptOptions.sections, "dot_mcp_direct", { enumerable: true, configurable: true, get: () => mcpDirectSection(pi) });
     // L'heure et l'état du dot, joints au message de la personne (un run a déjà la date dans son prompt).
-    if (!WORKER) return { message: { customType: "dot-etat", content: statusLine(loadState()), display: false } };
+    if (!WORKER) return { message: { customType: "dot-etat", content: statusLine(loadState(), new Date(), contextPercent()), display: false } };
   });
+
+  function contextPercent(): number | null {
+    try {
+      return lastCtx?.getContextUsage?.()?.percent ?? null;
+    } catch {
+      return null;
+    }
+  }
 
   const tools = registerTools(pi);
   images(pi); // generate_image, seulement avec DOT_IMAGE_MODEL
